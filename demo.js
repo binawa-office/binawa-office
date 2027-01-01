@@ -6,7 +6,7 @@
  * ===================================================================== */
 var Demo = (function () {
   'use strict';
-  var KUNCI = 'bo_demo_db_v2';
+  var KUNCI = 'bo_demo_db_v3';
   var data;
 
   function simpan() {
@@ -111,8 +111,8 @@ var Demo = (function () {
     data.props.PIN_pengawas = Core.hashPin(salt, 'pengawas', '135790');
     var t = data.tabel, now = new Date();
     t.Pengguna = [
-      { id: 'mgr1', nama: 'Manajer A', peran: 'manajer', unit: '', pinHash: '', aktif: true },
-      { id: 'mgr2', nama: 'Manajer B', peran: 'manajer', unit: '', pinHash: '', aktif: true },
+      { id: 'mgr1', nama: 'Manajer A', peran: 'manajer', unit: '', pinHash: Core.hashPin(salt, 'mgr1', '246810'), aktif: true },
+      { id: 'mgr2', nama: 'Manajer B', peran: 'manajer', unit: '', pinHash: Core.hashPin(salt, 'mgr2', '246810'), aktif: true },
       { id: 'pgw1', nama: 'Pengawas', peran: 'pengawas', unit: '', pinHash: '', aktif: true }
     ];
     var pegawai = [['p1', 'Ahmad', 'MP'], ['p2', 'Fatimah', 'MP'], ['p3', 'Zahra', 'MP'], ['p4', 'Rizki', 'MP,BK'],

@@ -43,9 +43,10 @@ button { cursor: pointer; }
 /* ---------- Atas ---------- */
 .atas {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px;
-  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px; background: var(--bg); background: color-mix(in srgb, var(--bg) 88%, transparent);
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px; background: var(--bg);
   backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px);
 }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .atas { background: color-mix(in srgb, var(--bg) 88%, transparent); } }
 .atas h1 { font-size: 19px; margin: 0; flex: 1; font-weight: 800; letter-spacing: -.01em; }
 .atas .kembali { width: 40px; height: 40px; border-radius: 12px; border: 0; background: var(--kartu); box-shadow: var(--bayang); display: grid; place-items: center; }
 .status-sinkron {
@@ -186,9 +187,10 @@ textarea.input { padding: 12px 14px; min-height: 84px; resize: vertical; }
 .nav {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; z-index: 30; width: 100%; max-width: 560px;
   display: flex; justify-content: space-around; padding: 8px 8px calc(8px + var(--aman-bawah));
-  background: var(--kartu); background: color-mix(in srgb, var(--kartu) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  background: var(--kartu); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--garis);
 }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .nav { background: color-mix(in srgb, var(--kartu) 92%, transparent); } }
 .nav button {
   flex: 1; border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
   font-size: 11.5px; font-weight: 700; color: var(--teks-2); padding: 6px 2px; border-radius: 14px; min-height: 52px;
@@ -232,8 +234,9 @@ textarea.input { padding: 12px 14px; min-height: 84px; resize: vertical; }
 /* ---------- Absen ---------- */
 .kamera {
   width: 210px; height: 210px; border-radius: 50%; margin: 10px auto 14px; display: grid; place-items: center; overflow: hidden;
-  background: var(--hijau-3); color: var(--hijau-2); border: 4px dashed var(--hijau-2); border: 4px dashed color-mix(in srgb, var(--hijau-2) 40%, transparent); position: relative;
+  background: var(--hijau-3); color: var(--hijau-2); border: 4px dashed var(--hijau-2); position: relative;
 }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .kamera { border: 4px dashed color-mix(in srgb, var(--hijau-2) 40%, transparent); } }
 .kamera.ada { border: 4px solid var(--hijau-2); }
 .kamera img { width: 100%; height: 100%; object-fit: cover; }
 .kamera .isi-kamera { display: flex; flex-direction: column; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; }
@@ -306,7 +309,8 @@ a { color: var(--hijau-2); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* ================= RILIS 2: KASIR ================= */
-.label.ungu { background: var(--kartu); background: color-mix(in srgb, var(--merch) 16%, var(--kartu)); color: var(--merch); }
+.label.ungu { background: var(--kartu); color: var(--merch); }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .label.ungu { background: color-mix(in srgb, var(--merch) 16%, var(--kartu)); } }
 .item .isi .t1.lipat { white-space: normal; overflow: visible; line-height: 1.3; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .grid3 small { display: block; color: var(--teks-2); font-size: 12px; font-weight: 600; }
@@ -458,7 +462,8 @@ html { background: var(--bg); }
 .chips { padding-bottom: 8px; }
 .avatar { background-image: linear-gradient(160deg, rgba(255, 255, 255, .35), rgba(0, 0, 0, .12)); box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .4), 0 3px 5px -1px rgba(0, 0, 0, .3); }
 .saklar input { box-shadow: inset 0 2px 4px rgba(0, 0, 0, .2); }
-.pin-pad button { background: linear-gradient(180deg, var(--kartu), var(--kartu)); background: linear-gradient(180deg, var(--kartu), color-mix(in srgb, var(--kartu) 88%, var(--hijau))); box-shadow: inset 0 2px 0 var(--kilau), 0 5px 0 var(--tepi), 0 14px 16px -8px rgba(16, 50, 28, .35); transition: transform .07s; }
+.pin-pad button { background: linear-gradient(180deg, var(--kartu), var(--kartu)); box-shadow: inset 0 2px 0 var(--kilau), 0 5px 0 var(--tepi), 0 14px 16px -8px rgba(16, 50, 28, .35); transition: transform .07s; }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .pin-pad button { background: linear-gradient(180deg, var(--kartu), color-mix(in srgb, var(--kartu) 88%, var(--hijau))); } }
 .pin-titik span { box-shadow: inset 0 2px 3px rgba(0, 0, 0, .18); }
 .roster button { box-shadow: var(--timbul); }
 .stat { position: relative; min-height: 92px; border-radius: 20px; }
@@ -475,7 +480,8 @@ html { background: var(--bg); }
 .nav button { position: relative; padding: 4px 2px; font-size: 11.5px; }
 .nav button .i3 { width: 30px; height: 30px; transition: transform .2s cubic-bezier(.2, 1.6, .4, 1); }
 .nav button:not(.aktif) .i3 { opacity: .72; filter: saturate(.55); }
-.nav button.aktif { background: linear-gradient(180deg, var(--hijau-3), var(--hijau-3)); background: linear-gradient(180deg, var(--hijau-3), color-mix(in srgb, var(--hijau-3) 70%, var(--kartu))); border-radius: 20px; box-shadow: inset 0 1px 2px rgba(16, 60, 30, .15); }
+.nav button.aktif { background: linear-gradient(180deg, var(--hijau-3), var(--hijau-3)); border-radius: 20px; box-shadow: inset 0 1px 2px rgba(16, 60, 30, .15); }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .nav button.aktif { background: linear-gradient(180deg, var(--hijau-3), color-mix(in srgb, var(--hijau-3) 70%, var(--kartu))); } }
 .nav button.aktif .ikon-nav { background: none; }
 .nav button.aktif .i3 { transform: translateY(-7px) scale(1.28); }
 .layar { padding-bottom: calc(118px + var(--aman-bawah)); }
@@ -485,13 +491,15 @@ html { background: var(--bg); }
 .bilah-bayar .lanjut { background: linear-gradient(180deg, #ffe066, #facc15); box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .7), 0 3px 0 #b77905; }
 
 /* Etalase: barang berdiri di atas alas */
-.ubin { border: 0; border-radius: 20px; background: linear-gradient(180deg, var(--kartu) 0, var(--kartu) 84px); background: linear-gradient(180deg, color-mix(in srgb, var(--w) 20%, var(--kartu)) 0, var(--kartu) 84px); box-shadow: inset 0 1.5px 0 var(--kilau), 0 4px 0 var(--tepi), 0 16px 18px -10px rgba(16, 50, 28, .35); box-shadow: inset 0 1.5px 0 var(--kilau), 0 4px 0 color-mix(in srgb, var(--w) 45%, var(--tepi)), 0 16px 18px -10px rgba(16, 50, 28, .35); margin-bottom: 4px; overflow: visible; transition: transform .08s; }
+.ubin { border: 0; border-radius: 20px; background: linear-gradient(180deg, var(--kartu) 0, var(--kartu) 84px); box-shadow: inset 0 1.5px 0 var(--kilau), 0 4px 0 var(--tepi), 0 16px 18px -10px rgba(16, 50, 28, .35); margin-bottom: 4px; overflow: visible; transition: transform .08s; }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .ubin { background: linear-gradient(180deg, color-mix(in srgb, var(--w) 20%, var(--kartu)) 0, var(--kartu) 84px); box-shadow: inset 0 1.5px 0 var(--kilau), 0 4px 0 color-mix(in srgb, var(--w) 45%, var(--tepi)), 0 16px 18px -10px rgba(16, 50, 28, .35); } }
 .ubin:active { transform: translateY(3px); }
-.ubin-utama { padding: 8px 12px 12px; border-radius: 20px; gap: 4px; justify-content: flex-start; }
+.ubin-utama { align-items: stretch; padding: 8px 12px 12px; border-radius: 20px; gap: 4px; justify-content: flex-start; }
 .ubin-utama:active { background: none; }
 .ubin .hg { margin-top: auto; }
 .alas { position: relative; display: grid; place-items: center; height: 72px; }
-.alas::after { content: ''; position: absolute; bottom: 4px; width: 58px; height: 11px; border-radius: 50%; background: var(--w); background: color-mix(in srgb, var(--w) 60%, #000); opacity: .28; filter: blur(4px); }
+.alas::after { content: ''; position: absolute; bottom: 4px; width: 58px; height: 11px; border-radius: 50%; background: var(--w); opacity: .28; filter: blur(4px); }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .alas::after { background: color-mix(in srgb, var(--w) 60%, #000); } }
 .alas .i3 { position: relative; z-index: 1; width: 62px; height: 62px; transition: transform .2s cubic-bezier(.2, 1.6, .4, 1); filter: none; }
 .ubin.ada .alas .i3 { transform: translateY(-5px) scale(1.12) rotate(-4deg); }
 .ubin.ada { outline: 2.5px solid var(--w); }
@@ -513,7 +521,8 @@ html { background: var(--bg); }
 .lembar { border-radius: 30px 30px 0 0; box-shadow: inset 0 2px 0 var(--kilau), 0 -20px 50px rgba(0, 20, 8, .35); }
 @media (min-width: 900px) { #app:has(.layar.kasir) .nav { max-width: 960px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-.atas { background: var(--bg); background: color-mix(in srgb, var(--bg) 62%, transparent); }
+.atas { background: var(--bg); }
+@supports (color: color-mix(in srgb, red 50%, blue)) { .atas { background: color-mix(in srgb, var(--bg) 62%, transparent); } }
 .pintas-kasir button { white-space: nowrap; }
 /* Teks hijau lebih terang di mode gelap agar terbaca */
 :root { --hijau-teks: var(--hijau-2); }
@@ -535,3 +544,25 @@ html { background: var(--bg); }
 @supports (color: color-mix(in srgb, red 50%, blue)) { .tombol.kedua { --tepi-t: color-mix(in srgb, var(--hijau-2) 38%, var(--hijau-3)); } }
 /* Tombol konfirmasi selalu terlihat walau isi lembar panjang */
 #okBayar, #okLunas { position: -webkit-sticky; position: sticky; bottom: 4px; z-index: 2; }
+
+/* ---------- 2.3.0: foto produk ---------- */
+.foto-produk { display: block; width: 100%; height: 100%; object-fit: cover; }
+.alas.berfoto { display: block; height: 104px; margin: -2px -6px 2px; border-radius: 15px; overflow: hidden; box-shadow: 0 1px 0 var(--kilau), 0 6px 10px -5px rgba(16, 50, 28, .45); }
+.alas.berfoto::after { display: none; }
+.mini-produk { width: 46px; height: 46px; flex: none; border-radius: 13px; overflow: hidden; background: var(--hijau-3); display: flex; align-items: center; justify-content: center; }
+.mini-produk .i3 { width: 34px; height: 34px; }
+.isian-foto { display: flex; align-items: center; margin: 10px 0 4px; }
+.isian-foto .bingkai { width: 124px; height: 124px; flex: none; border-radius: 22px; overflow: hidden; background: linear-gradient(180deg, var(--hijau-3), var(--kartu)); box-shadow: var(--timbul); display: flex; align-items: center; justify-content: center; margin-right: 14px; }
+.isian-foto .bingkai .i3 { width: 84px; height: 84px; }
+.isian-foto .aksi { flex: 1; min-width: 0; }
+.isian-foto .aksi .tombol { width: 100%; margin-bottom: 9px; position: relative; overflow: hidden; }
+.isian-foto input[type=file] { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; }
+
+/* ---------- 2.4.0 ---------- */
+.kartu.perhatian { border-left: 5px solid var(--kuning); text-align: left; }
+.kartu.perhatian .status-baris { align-items: flex-start; }
+.kartu.perhatian .status-baris svg { color: var(--kuning); }
+.baris-tolak { padding: 12px 0; border-top: 1px solid var(--garis); }
+#kMetode, #kMetode button { width: 100%; }
+#kMetode { display: flex; }
+.label { white-space: nowrap; }

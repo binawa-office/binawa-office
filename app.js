@@ -111,7 +111,7 @@
     aktif: muat('bo_aktif') || {},    // userId -> { sesiId, masuk, unit }
     jejak: muat('bo_jejak') || {},    // userId -> [{ tipe, waktu, unit }] (hari ini)
     ditolak: muat('bo_ditolak') || [],
-    offlineDemo: false, antrean: 0, sedangSinkron: false,
+    offlineDemo: false, antrean: 0, tertahan: [], sedangSinkron: false,
     layar: null, param: {}, riwayat: [], aksi: {}, data: {}, unitUser: null
   };
   function simpanCache() { simpan('bo_cache', S.cache); }
@@ -149,11 +149,23 @@
 
   /* ================= API ================= */
   function GalatApi(pesan, offline) { this.pesan = pesan; this.offline = !!offline; this.sesiHabis = /masuk lagi|sudah dicabut|Akun tidak aktif/i.test(pesan || ''); }
+  /* Tiap permintaan bernomor (rid). Bila jawabannya tidak sampai lalu tombolnya ditekan lagi, nomornya tetap sama
+     sehingga server tahu itu pekerjaan yang sama dan tidak mencatatnya dua kali. */
+  var ridKu = {};
   function api(action, data, token) {
+    if (action === 'sync' || action === 'awal' || action === 'kasirData') return kirimApi(action, data, token);
+    var k = action + JSON.stringify(data || {}), r = ridKu[k];
+    if (!r || Date.now() - r.t > 1800000) r = ridKu[k] = { id: uid(), t: Date.now() };
+    return kirimApi(action, data, token, r.id).then(function (h) { delete ridKu[k]; return h; }, function (e) {
+      if (!e.offline && !e.ragu) delete ridKu[k];
+      throw e;
+    });
+  }
+  function kirimApi(action, data, token, rid) {
     if (DEMO) {
       return tidur(220).then(function () {
         if (S.offlineDemo || !navigator.onLine) throw new GalatApi('Tidak ada koneksi internet.', true);
-        var r = Demo.panggil({ action: action, data: data || {}, token: token });
+        var r = Demo.panggil({ action: action, data: data || {}, token: token, rid: rid });
         if (!r.ok) throw new GalatApi(r.pesan);
         return r.data;
       });
@@ -163,17 +175,26 @@
     return fetch(CFG.API_URL, {
       method: 'POST', redirect: 'follow', signal: ctrl ? ctrl.signal : undefined,
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: action, data: data || {}, token: token })
+      body: JSON.stringify({ action: action, data: data || {}, token: token, rid: rid })
     }).then(function (res) {
-      clearTimeout(t);
-      return res.json().catch(function () { throw new GalatApi('Server tidak memberi jawaban yang benar.'); });
+      return res.text().then(function (teks) {
+        try { return JSON.parse(teks); } catch (e) { var g = new GalatApi('Server tidak memberi jawaban yang benar.'); g.ragu = true; throw g; }
+      }, function () { throw new GalatApi('Sinyal terputus sebelum server menjawab.', true); });
     }, function () {
-      clearTimeout(t);
       throw new GalatApi('Tidak ada koneksi internet.', true);
     }).then(function (j) {
-      if (!j.ok) throw new GalatApi(j.pesan);
+      clearTimeout(t);
+      if (!j.ok) { var g = new GalatApi(j.pesan); g.ragu = /kesalahan di server|sibuk/i.test(j.pesan || ''); throw g; }
       return j.data;
-    });
+    }, function (e) { clearTimeout(t); throw e; });
+  }
+  /* Jam yang benar: jam server ditambah waktu berjalan, tidak ikut berubah bila jam HP diubah */
+  var jamServer = null;
+  function setelJam(w) { var t = new Date(w).getTime(); if (t && window.performance) jamServer = { t: t, p: performance.now(), d: Date.now() }; }
+  function waktuPasti() {
+    if (!jamServer) return undefined;
+    var p = performance.now() - jamServer.p, d = Date.now() - jamServer.d;
+    return d > p + 5000 ? undefined : Math.round(jamServer.t + p); // HP sempat tidur: penghitungnya ikut berhenti, jadi tidak dipakai
   }
   function apiU(action, data) {
     return api(action, data, S.sesi && S.sesi.token).catch(function (e) {
@@ -183,14 +204,43 @@
   }
   function apiD(action, data) {
     return api(action, data, S.perangkat && S.perangkat.token).catch(function (e) {
-      if (e.sesiHabis) { simpan('bo_perangkat', null); S.perangkat = null; S.unitUser = null; kasirApi.kosongkanKasir(); toast(e.pesan, true); go('pilihPeran', {}, { akar: true }); }
+      if (e.sesiHabis && S.perangkat) { simpan('bo_perangkat', null); S.perangkat = null; S.unitUser = null; kasirApi.kosongkanKasir(); toast(e.pesan, true); go('pilihPeran', {}, { akar: true }); hitungAntrean(); }
       throw e;
     });
   }
 
   /* ================= SINKRON ================= */
   function hitungAntrean() {
-    return qSemua().then(function (a) { S.antrean = a.length; perbaruiPil(); return a; });
+    return qSemua().then(function (a) {
+      var tahan = a.filter(function (it) { return !milikSesi(it); });
+      S.antrean = a.length - tahan.length; S.tertahan = tahan; perbaruiPil();
+      var w = document.getElementById('wadahTahan'); if (w) w.innerHTML = kartuTertahan();
+      return a;
+    });
+  }
+  /* Data milik akun lain (atau HP unit yang sudah dicabut) tidak bisa dikirim oleh yang sedang masuk, kecuali dititipkan ke manajer */
+  function milikSesi(it) {
+    if (it.titip) return !!(S.sesi && !S.perangkat && peran() === 'manajer');
+    if (it.auth === 'dev') return !!(S.perangkat && S.perangkat.token);
+    return !!(S.sesi && S.sesi.user && String(S.sesi.user.id) === String(it.userId));
+  }
+  function namaTertahan() { var n = {}; S.tertahan.forEach(function (i) { n[i.nama || 'tanpa nama'] = 1; }); return Object.keys(n).slice(0, 4).join(', '); }
+  function bolehTitip() { return !S.perangkat && peran() === 'manajer'; }
+  function teksTertahan() {
+    return '<b>' + S.tertahan.length + ' data milik ' + esc(namaTertahan()) + ' belum terkirim dari HP ini.</b> ' + (bolehTitip() ? 'Anda bisa mengirimkannya. Nota dan absennya tetap atas nama mereka.' : 'Data aman di HP ini. Terkirim saat ia masuk lagi di sini, atau minta manajer masuk di HP ini.');
+  }
+  function kartuTertahan() {
+    if (!S.tertahan.length) return '';
+    return '<div class="kartu perhatian"><div class="status-baris" style="padding:0">' + ik('awas') + '<span class="kecil">' + teksTertahan() + '</span></div>' + (bolehTitip() ? '<button class="tombol penuh kecil" style="margin-top:12px" data-a="kirimTitipan">' + ik('unggah') + 'Kirim ' + S.tertahan.length + ' data</button>' : '') + '</div>';
+  }
+  function kirimTitipan() {
+    if (!onlineSekarang()) return toast('Belum ada internet.', true);
+    var d = S.tertahan.slice(), lama = S.ditolak.length;
+    Promise.all(d.map(function (it) { it.titip = true; it.ev.titipan = true; return qTambah(it); })).then(sinkron).then(function () {
+      var gagal = S.ditolak.length - lama;
+      toast(gagal > 0 ? gagal + ' data ditolak server. Lihat di Lainnya.' : S.antrean ? 'Sebagian data belum terkirim.' : d.length + ' data terkirim.', gagal > 0 || !!S.antrean);
+      render();
+    });
   }
   var janjiSinkron = null;
   function sinkron() {
@@ -198,18 +248,16 @@
     var lewati = {}, adaKasir = false; // lewati: ditolak sementara oleh server pada putaran ini
     S.sedangSinkron = true; perbaruiPil();
     function putaran() { return hitungAntrean().then(function (semua) {
-      var batch = semua.filter(function (it) {
-        if (it.auth === 'dev') return S.perangkat && S.perangkat.token;
-        return S.sesi && S.sesi.user && String(S.sesi.user.id) === String(it.userId);
-      }).filter(function (it) { return !lewati[it.id]; });
+      var batch = semua.filter(milikSesi).filter(function (it) { return !lewati[it.id]; });
       /* Foto absen besar, jadi dikirim sedikit demi sedikit; nota kecil boleh lebih banyak */
       var foto = 0; batch = batch.filter(function (it, i) { if (it.ev.foto) foto++; return i < 12 && foto <= 4; });
       if (!batch.length) return;
-      var dev = batch.filter(function (b) { return b.auth === 'dev'; });
-      var usr = batch.filter(function (b) { return b.auth !== 'dev'; });
+      var dev = batch.filter(function (b) { return b.auth === 'dev' && !b.titip; });
+      var usr = batch.filter(function (b) { return b.auth !== 'dev' || b.titip; });
       var kirim = function (items, fn) {
         if (!items.length) return Promise.resolve();
-        return fn('sync', { events: items.map(function (i) { return i.ev; }) }).then(function (r) {
+        return fn('sync', { events: items.map(function (i) { return i.ev; }), kirim: Date.now() }).then(function (r) {
+          if (r.waktuServer) setelJam(r.waktuServer);
           return Promise.all(r.hasil.map(function (h) {
             var it = items.filter(function (i) { return i.ev.id === h.id; })[0];
             if (!it) return null;
@@ -236,12 +284,14 @@
     });
     return janjiSinkron;
   }
-  var NAMA_KEJADIAN = { masuk: 'Absen masuk', pulang: 'Absen pulang', jual: 'Nota', batalJual: 'Pembatalan nota', lunas: 'Pelunasan bon', batalLunas: 'Batal lunas', antrean: 'Antrean', kasBuka: 'Buka kas', kasTutup: 'Tutup kas' };
+  var NAMA_KEJADIAN = { masuk: 'Absen masuk', pulang: 'Absen pulang', jual: 'Nota', batalJual: 'Pembatalan nota', lunas: 'Pelunasan bon', batalLunas: 'Batal lunas', antrean: 'Antrean', kasBuka: 'Buka kas', kasTutup: 'Tutup kas', retur: 'Barang dikembalikan', cicil: 'Cicilan bon', kasKeluar: 'Uang keluar', batalKeluar: 'Batal uang keluar', ajukanMasuk: 'Barang masuk' };
   function tolak(it, pesan) {
-    var ev = it.ev, rinci = ev.tipe === 'jual' ? ' ' + ev.nota.nomor + ' ' + rp(ev.nota.total) : '';
-    var catatan = { waktu: new Date().toISOString(), pesan: pesan, tipe: (NAMA_KEJADIAN[ev.tipe] || ev.tipe) + rinci, nama: it.nama, saat: ev.waktu };
-    if (kasirApi.kejadianKasir(it)) catatan.ev = ev; // disimpan utuh agar uangnya bisa ditelusuri
-    S.ditolak.unshift(catatan); S.ditolak = S.ditolak.slice(0, 40); simpan('bo_ditolak', S.ditolak);
+    var ev = it.ev, rinci = ev.tipe === 'jual' ? ' ' + ev.nota.nomor + ' ' + rp(ev.nota.total) : ev.jumlah && /kasKeluar|cicil/.test(ev.tipe) ? ' ' + rp(ev.jumlah) : '';
+    var catatan = { id: it.id, waktu: new Date().toISOString(), pesan: pesan, tipe: (NAMA_KEJADIAN[ev.tipe] || ev.tipe) + rinci, nama: it.nama, saat: ev.waktu };
+    /* Disimpan utuh (kecuali foto) agar bisa dikirim ulang setelah penyebabnya dibereskan */
+    var salin = JSON.parse(JSON.stringify(it)); delete salin.ev.foto; catatan.it = salin;
+    S.ditolak = S.ditolak.filter(function (d) { return d.id !== it.id; });
+    S.ditolak.unshift(catatan); S.ditolak = S.ditolak.slice(0, 100); simpan('bo_ditolak', S.ditolak);
     toast(catatan.tipe + ' ' + (it.nama || '') + ' ditolak: ' + pesan, true);
     return qHapus(it.id);
   }
@@ -250,6 +300,7 @@
     var cls = '', ikon = 'awan', teks = 'Tersimpan';
     if (!onlineSekarang()) { cls = 'offline'; ikon = 'offline'; teks = S.antrean ? S.antrean + ' menunggu' : 'Offline'; }
     else if (S.antrean) { cls = 'tunggu'; ikon = 'unggah'; teks = S.sedangSinkron ? 'Mengirim…' : S.antrean + ' menunggu'; }
+    else if (S.tertahan.length) { cls = 'tunggu'; ikon = 'awas'; teks = S.tertahan.length + ' tertahan'; }
     return '<button class="status-sinkron ' + cls + '" data-a="pilSinkron" id="pil">' + ik(ikon) + esc(teks) + '</button>';
   }
   function perbaruiPil() { var el = document.getElementById('pil'); if (el) el.outerHTML = pil(); }
@@ -261,6 +312,7 @@
     el.className = 'toast' + (galat ? ' galat' : ' biasa');
     el.innerHTML = ik(galat ? 'awas' : 'cek') + '<span>' + esc(pesan) + '</span>';
     if (!galat) w.querySelectorAll('.toast.biasa').forEach(function (x) { x.remove(); }); // scan cepat: cukup pesan terakhir
+    else { var g = w.querySelectorAll('.toast.galat'); g.forEach(function (x, i) { if (i < g.length - 1 || x.textContent.indexOf('PIN salah') >= 0) x.remove(); }); }
     w.appendChild(el);
     if (navigator.vibrate && !galat) navigator.vibrate(30);
     setTimeout(function () { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(function () { el.remove(); }, 300); }, galat ? 4500 : 2600);
@@ -271,7 +323,7 @@
     l.className = 'latar'; l.id = 'latar';
     l.innerHTML = '<div class="lembar" role="dialog"><div class="pegangan"></div>' + html + '</div>';
     l.addEventListener('click', function (e) { if (e.target === l) tutupLembar(); });
-    document.body.appendChild(l);
+    document.body.appendChild(l); tambahLangkah();
     if (setelah) setelah(l.querySelector('.lembar'));
     return l;
   }
@@ -304,9 +356,27 @@
     if (opsi.akar) S.riwayat = [];
     else if (S.layar && !opsi.ganti) S.riwayat.push({ layar: S.layar, param: S.param });
     S.layar = layar; S.param = param || {};
+    tambahLangkah();
     window.scrollTo(0, 0);
     return render();
   }
+  /* Tombol kembali Android: setiap langkah maju menambah satu riwayat peramban. Saat tombol kembali ditekan,
+     lembar ditutup dulu, lalu layar sebelumnya, lalu beranda; baru setelah itu aplikasi tertutup. */
+  var langkah = (history.state && history.state.bo) || 0, lewatkan = false;
+  function diBeranda() { return S.layar === beranda() && !S.riwayat.length; }
+  function tambahLangkah() {
+    var perlu = S.riwayat.length + (S.layar !== beranda() && !S.riwayat.length ? 1 : 0) + (document.getElementById('latar') ? 1 : 0);
+    if (langkah < perlu) { langkah++; history.pushState({ bo: langkah }, ''); }
+  }
+  window.addEventListener('popstate', function (e) {
+    var ke = (e.state && e.state.bo) || 0, maju = ke > langkah; langkah = ke;
+    if (lewatkan) { lewatkan = false; return; }
+    if (maju) return;
+    if (document.getElementById('latar')) return tutupLembar();
+    if (!diBeranda()) return kembali();
+    toast('Tekan kembali sekali lagi untuk keluar.');
+    if (ke > 0) { lewatkan = true; history.go(-ke); }
+  });
   function kembali() {
     var p = S.riwayat.pop();
     if (p) { S.layar = p.layar; S.param = p.param; return render(); }
@@ -315,6 +385,7 @@
   function beranda() {
     if (S.perangkat) return S.unitUser ? 'unitMenu' : 'unitRoster';
     var p = peran();
+    if (p === 'manajer' && S.sesi.buatPin && !S.tundaPin) return 'gantiPin';
     return p === 'pegawai' ? 'beranda' : p ? 'mBeranda' : 'pilihPeran';
   }
   function act(nama, fn) { S.aksi[nama] = fn; return 'data-a="' + nama + '"'; }
@@ -330,6 +401,7 @@
     }).then(function (o) {
       clearTimeout(tunda);
       if (nomor !== nomorRender || !o) return;
+      if (versiBaru && amanMuatUlang()) { location.reload(); return; }
       $app.innerHTML = kerangka(o);
       if (o.setelah) o.setelah();
       perbaruiJam();
@@ -360,6 +432,7 @@
     var n = el.getAttribute('data-a');
     if (n === 'kembali') return kembali();
     if (n === 'pilSinkron') return infoSinkron();
+    if (n === 'kirimTitipan') { tutupLembar(); return kirimTitipan(); }
     if (S.aksi[n]) S.aksi[n](el, e);
   });
   function perbaruiJam() {
@@ -372,6 +445,7 @@
     lembar('<h3>Status penyimpanan</h3>' +
       '<div class="status-baris">' + ik(onlineSekarang() ? 'awan' : 'offline') + '<span>' + (onlineSekarang() ? 'Terhubung ke internet' : 'Sedang offline — data tetap tersimpan di HP') + '</span></div>' +
       '<div class="status-baris">' + ik('unggah') + '<span>' + (S.antrean ? S.antrean + ' data menunggu dikirim' : 'Semua data sudah terkirim') + '</span></div>' +
+      kartuTertahan() +
       '<div class="status-baris">' + ik('jam') + '<span>Terakhir terkirim: ' + (t ? fmtTgl(t) + ' ' + fmtJam(t) : 'belum pernah') + '</span></div>' +
       '<button class="tombol penuh" id="sinkronSekarang" style="margin-top:12px">' + ik('segar') + 'Kirim sekarang</button>', function (el) {
       el.querySelector('#sinkronSekarang').onclick = function () {
@@ -422,7 +496,7 @@
     var a = S.aktif[userId];
     if (!a) return null;
     var tutup = Core.waktuTutupOtomatis(Core.jadwalUnit(jadwal(), a.unit), a.masuk, setel().durasiDefaultJam);
-    if (Date.now() > tutup.getTime() + 15 * 60000) { a.kadaluarsa = true; a.tutupOtomatis = tutup.toISOString(); }
+    if (Date.now() > Core.batasPulang(tutup, setel().lemburMaksMenit).getTime()) { a.kadaluarsa = true; a.tutupOtomatis = tutup.toISOString(); }
     return a;
   }
   function catatJejak(userId, tipe, waktu, unit) {
@@ -452,10 +526,17 @@
       simpanAktif();
     });
   }
+  function catatAwal(r) { S.awalPada = Date.now(); S.cache.versiServer = r.versi || 'lama'; if (r.waktuServer) setelJam(r.waktuServer); }
+  /* Aplikasi di GitHub dan server di Apps Script harus diperbarui bersama */
+  function pitaVersi() {
+    var v = S.cache.versiServer; if (!v || v === Core.VERSI) return '';
+    var urut = function (x) { return String(x).split('.').reduce(function (a, b) { return a * 1000 + (parseInt(b, 10) || 0); }, 0); }, lama = urut(v) < urut(Core.VERSI);
+    return '<div class="kartu perhatian"><div class="status-baris" style="padding:0">' + ik('awas') + '<span class="kecil"><b>Versi belum sama.</b> ' + (lama ? 'Server di Apps Script masih versi ' + esc(v) + ', aplikasi sudah ' + Core.VERSI + '. Tempel Code.gs yang baru, lalu Kelola deployment dan pilih Versi baru.' : 'Server sudah versi ' + esc(v) + ', aplikasi di HP ini masih ' + Core.VERSI + '. Unggah berkas aplikasi yang baru ke GitHub, atau tutup dan buka lagi aplikasi ini.') + '</span></div></div>';
+  }
   function muatAwal() {
     if (S.perangkat) {
       return apiD('awal').then(function (r) {
-        S.cache.jadwal = r.jadwal; S.cache.pengaturan = r.pengaturan; simpanCache();
+        catatAwal(r); S.cache.jadwal = r.jadwal; S.cache.pengaturan = r.pengaturan; simpanCache();
         S.perangkat.roster = r.roster; S.perangkat.salt = r.salt; S.perangkat.nama = r.perangkat.nama;
         simpan('bo_perangkat', S.perangkat);
         return Promise.all(r.roster.map(function (u) { return rekonsiliasi(u.id, r.terbuka); }));
@@ -463,8 +544,10 @@
     }
     if (!S.sesi) return Promise.resolve();
     return apiU('awal').then(function (r) {
-      S.cache.jadwal = r.jadwal; S.cache.pengaturan = r.pengaturan; simpanCache();
-      S.sesi.user = r.user; simpan('bo_sesi', S.sesi);
+      if (!S.sesi) return;
+      catatAwal(r); S.cache.jadwal = r.jadwal; S.cache.pengaturan = r.pengaturan; simpanCache();
+      if (r.token) S.sesi.token = r.token; // login diperpanjang selama aplikasi dipakai
+      S.sesi.buatPin = !!r.buatPin; S.sesi.user = r.user; simpan('bo_sesi', S.sesi);
       return rekonsiliasi(r.user.id, r.sesiSaya);
     }).catch(function () { });
   }
@@ -477,12 +560,12 @@
   /* ---------- Login ---------- */
   LAYAR.pilihPeran = function () {
     var kartu = function (p, ikon, judul, sub) {
-      return '<button class="kartu-peran" ' + act('peran_' + p, function () { go(p === 'pegawai' ? 'loginPegawai' : 'loginPin', { peran: p }); }) + '><div class="ikon-bulat">' + ik3(ikon) + '</div><div class="isi" style="flex:1"><div class="t1">' + judul + '</div><div class="t2">' + sub + '</div></div>' + ik('kanan', 'panah') + '</button>';
+      return '<button class="kartu-peran" ' + act('peran_' + p, function () { go('loginPegawai', { peran: p }); }) + '><div class="ikon-bulat">' + ik3(ikon) + '</div><div class="isi" style="flex:1"><div class="t1">' + judul + '</div><div class="t2">' + sub + '</div></div>' + ik('kanan', 'panah') + '</button>';
     };
     return {
       judul: '', tanpaPil: true, pitaDemo: true,
       html: '<div class="logo-besar"><div class="panggung">' + gbr3('printer', 'kiri') + gbr3('sosis', 'kanan') + gbr3('koin', 'atas-kiri') + gbr3('bintang', 'atas-kanan') + gbr3('toko', 'utama') + '</div><h1>Binawa Office</h1><p>Absensi & Kasir Unit Usaha Santri</p></div>' +
-        '<div class="judul-bagian">Masuk sebagai</div>' +
+        '<div id="wadahTahan">' + kartuTertahan() + '</div><div class="judul-bagian">Masuk sebagai</div>' +
         kartu('pegawai', 'user', 'Pegawai', 'Absen dan jaga unit') +
         kartu('manajer', 'manajer', 'Manajer', 'Kelola semua unit dan laporan') +
         kartu('pengawas', 'pengawas', 'Pengawas / Pengasuh', 'Pantau absensi dan laporan') +
@@ -490,15 +573,16 @@
         '<div class="versi">Versi ' + Core.VERSI + '</div>'
     };
   };
-  LAYAR.loginPegawai = function () {
+  LAYAR.loginPegawai = function (p) {
+    var pr = p.peran || 'pegawai', daftarHp = S.cache.daftarLogin || (S.cache.daftarPegawai ? { pegawai: S.cache.daftarPegawai } : {});
     var tampil = function (daftar) {
       return {
         judul: 'Pilih nama Anda', kembali: true,
         html: '<div class="medan"><div style="position:relative">' + '<input class="input" id="cariNama" placeholder="Cari nama…" autocomplete="off" style="padding-left:44px">' +
           '<span style="position:absolute;left:14px;top:15px;color:var(--teks-2)">' + ik('cari').replace('<svg', '<svg width="20" height="20"') + '</span></div></div>' +
           (daftar.length ? '<div class="kartu rapat" id="daftarNama">' + daftar.map(function (u) {
-            return '<button class="item" data-nama="' + esc(u.nama.toLowerCase()) + '" ' + act('pilih_' + u.id, function () { go('loginPin', { peran: 'pegawai', userId: u.id, nama: u.nama }); }) + '>' + avatar(u.nama) + '<div class="isi"><div class="t1">' + esc(u.nama) + '</div><div class="t2">' + String(u.unit).split(',').map(namaUnit).join(' · ') + '</div></div>' + ik('kanan', 'panah') + '</button>';
-          }).join('') + '</div>' : '<div class="kartu kosong">' + ik3('users') + '<div>Belum ada pegawai. Minta manajer menambahkan nama Anda.</div></div>'),
+            return '<button class="item" data-nama="' + esc(u.nama.toLowerCase()) + '" ' + act('pilih_' + u.id, function () { go('loginPin', { peran: pr, userId: u.id, nama: u.nama, keluarUnit: p.keluarUnit }); }) + '>' + avatar(u.nama) + '<div class="isi"><div class="t1">' + esc(u.nama) + '</div><div class="t2">' + (pr === 'pegawai' ? String(u.unit).split(',').map(namaUnit).join(' · ') : pr === 'manajer' ? 'Manajer' : 'Pengawas') + '</div></div>' + ik('kanan', 'panah') + '</button>';
+          }).join('') + '</div>' : '<div class="kartu kosong">' + ik3('users') + '<div>Belum ada nama. Minta manajer menambahkan nama Anda.</div></div>'),
         setelah: function () {
           var c = document.getElementById('cariNama');
           if (c) c.oninput = function () {
@@ -508,58 +592,76 @@
         }
       };
     };
-    return api('daftarLogin', { peran: 'pegawai' }).then(function (r) {
-      S.cache.daftarPegawai = r.pengguna; simpanCache();
+    return api('daftarLogin', { peran: pr }).then(function (r) {
+      daftarHp[pr] = r.pengguna; S.cache.daftarLogin = daftarHp; delete S.cache.daftarPegawai; simpanCache();
       return tampil(r.pengguna);
     }, function (e) {
-      if (e.offline && S.cache.daftarPegawai) return tampil(S.cache.daftarPegawai);
+      if (e.offline && daftarHp[pr]) return tampil(daftarHp[pr]);
       throw new GalatApi('Untuk masuk pertama kali, HP perlu internet.', true);
     });
   };
   LAYAR.loginPin = function (p) {
-    var judul = p.peran === 'pegawai' ? 'Halo, ' + p.nama : p.peran === 'manajer' ? 'PIN Manajer' : 'PIN Pengawas';
-    var sub = p.peran === 'pegawai' ? 'Masukkan PIN 6 angka Anda' : 'Masukkan PIN bersama ' + p.peran;
+    var sub = p.keluarUnit ? 'PIN manajer, untuk keluar dari mode HP unit' : p.peran === 'pegawai' ? 'Masukkan PIN 6 angka Anda' : p.peran === 'manajer' ? 'Masukkan PIN Anda. Bila belum pernah membuat PIN sendiri, pakai PIN bersama manajer.' : 'Masukkan PIN Anda atau PIN bersama pengawas';
     return {
       judul: '', kembali: true, tanpaPil: true,
-      html: '<div style="text-align:center;padding-top:10px">' + (p.nama ? avatar(p.nama, '').replace('class="avatar ', 'style="margin:0 auto 10px;width:64px;height:64px;font-size:24px;border-radius:22px" class="avatar ') : '<div class="ikon-bulat" style="margin:0 auto 10px;width:64px;height:64px;border-radius:22px">' + ik3('kunci') + '</div>') +
-        '<div class="tebal" style="font-size:22px">' + esc(judul) + '</div><div class="redup">' + sub + '</div></div>' + pinPad('padLogin'),
+      html: kepalaPin(p.nama, 'Halo, ' + p.nama, sub) + pinPad('padLogin'),
       setelah: function () {
         pasangPin('padLogin', function (pin) {
-          return api('login', { peran: p.peran, userId: p.userId, pin: pin }).then(function (r) {
-            if (r.pilihNama) {
-              if (!r.pilihNama.length) return 'Belum ada nama ' + p.peran + ' terdaftar.';
-              if (r.pilihNama.length === 1) return api('login', { peran: p.peran, userId: r.pilihNama[0].id, pin: pin }).then(selesaiLogin);
-              go('loginNama', { peran: p.peran, pin: pin, daftar: r.pilihNama }, { ganti: true });
-              return true;
-            }
-            return selesaiLogin(r);
+          return api('login', { peran: p.peran, userId: p.userId, pin: pin, perangkat: jenisHp() }).then(function (r) {
+            S.pinTadi = r.buatPin ? pin : null;
+            return p.keluarUnit ? matikanHpUnit(r) : selesaiLogin(r);
           }).catch(function (e) { return e.pesan || 'Gagal masuk.'; });
         });
       }
     };
   };
-  LAYAR.loginNama = function (p) {
+  function kepalaPin(nama, judul, sub) {
+    return '<div style="text-align:center;padding-top:10px">' + (nama ? avatar(nama, '').replace('class="avatar ', 'style="margin:0 auto 10px;width:64px;height:64px;font-size:24px;border-radius:22px" class="avatar ') : '<div class="ikon-bulat" style="margin:0 auto 10px;width:64px;height:64px;border-radius:22px">' + ik3('kunci') + '</div>') +
+      '<div class="tebal" style="font-size:22px">' + esc(judul) + '</div><div class="redup" style="max-width:300px;margin:0 auto">' + esc(sub) + '</div></div>';
+  }
+  function jenisHp() {
+    var u = navigator.userAgent, a = /Android[^;)]*;\s*([^;)]+)/.exec(u), nama = a ? 'Android' + (a[1] && a[1].length > 2 ? ' ' + a[1].replace(/\s*Build.*/, '') : '') : /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Windows/.test(u) ? 'Laptop Windows' : /Mac/.test(u) ? 'Mac' : 'Perangkat lain';
+    return nama.slice(0, 40);
+  }
+  /* PIN sendiri: PIN lama, PIN baru, lalu diulang. Manajer yang masih memakai PIN bersama diminta membuatnya saat masuk. */
+  LAYAR.gantiPin = function (p) {
+    var wajib = !!S.sesi.buatPin, lama = p.lama || (wajib && S.pinTadi) || '', tahap = !lama ? 'lama' : !p.baru ? 'baru' : 'ulang';
+    var teks = { lama: [wajib ? 'PIN bersama dulu' : 'PIN lama', 'Masukkan PIN yang Anda pakai sekarang'], baru: [wajib ? 'Buat PIN sendiri' : 'PIN baru', wajib ? 'Mulai sekarang tiap manajer punya PIN sendiri, 6 angka. Jangan pakai tanggal lahir atau 123456.' : 'Masukkan 6 angka yang mudah Anda ingat'], ulang: ['Ulangi PIN baru', 'Ketik sekali lagi supaya tidak salah'] }[tahap];
     return {
-      judul: 'Siapa Anda?', kembali: true,
-      html: '<p class="redup" style="margin:4px 4px 0">PIN benar. Pilih nama Anda supaya riwayat mencatat siapa yang bekerja.</p><div class="kartu rapat">' + p.daftar.map(function (u) {
-        return '<button class="item" ' + act('n_' + u.id, function () {
-          api('login', { peran: p.peran, userId: u.id, pin: p.pin }).then(selesaiLogin).catch(function (e) { toast(e.pesan, true); });
-        }) + '>' + avatar(u.nama) + '<div class="isi"><div class="t1">' + esc(u.nama) + '</div></div>' + ik('kanan', 'panah') + '</button>';
-      }).join('') + '</div>'
+      judul: '', kembali: !wajib, tanpaPil: true,
+      html: kepalaPin('', teks[0], teks[1]) + pinPad('padGanti') + (wajib && !onlineSekarang() ? '<button class="tombol garis penuh" style="margin-top:16px" ' + act('tunda', function () { S.tundaPin = true; go(beranda(), {}, { akar: true }); }) + '>Nanti saja, sedang tidak ada internet</button>' : ''),
+      setelah: function () {
+        pasangPin('padGanti', function (pin) {
+          if (tahap === 'lama') { go('gantiPin', { lama: pin }, { ganti: true }); return true; }
+          if (tahap === 'baru') {
+            if (pin === lama) return 'PIN baru harus berbeda dari PIN lama.';
+            if (/^(\d)\1{5}$/.test(pin) || '01234567890'.indexOf(pin) >= 0 || '09876543210'.indexOf(pin) >= 0) return 'PIN itu terlalu mudah ditebak.';
+            go('gantiPin', { lama: lama, baru: pin }, { ganti: true }); return true;
+          }
+          if (pin !== p.baru) { go('gantiPin', { lama: lama }, { ganti: true }); toast('Kedua PIN tidak sama. Ulangi dari awal.', true); return true; }
+          return apiU('pinSaya', { pinLama: lama, pinBaru: pin }).then(function (r) {
+            S.sesi.token = r.token; S.sesi.buatPin = false; S.pinTadi = null; simpan('bo_sesi', S.sesi);
+            toast('PIN Anda sudah diganti.');
+            if (wajib || !S.riwayat.length) go(beranda(), {}, { akar: true }); else kembali();
+            return true;
+          }).catch(function (e) { if (!e.offline && S.sesi) { S.pinTadi = null; go('gantiPin', {}, { ganti: true }); } return e.pesan; });
+        });
+      }
     };
   };
   function selesaiLogin(r) {
-    S.sesi = { token: r.token, user: r.user }; simpan('bo_sesi', S.sesi);
-    kasirApi.kosongkanKasir();
+    S.sesi = { token: r.token, user: r.user, buatPin: !!r.buatPin }; S.tundaPin = false; simpan('bo_sesi', S.sesi);
+    kasirApi.kosongkanKasir(); kasirApi.pulihkanKeranjang();
     toast('Selamat datang, ' + r.user.nama);
-    go(beranda(), {}, { akar: true });
+    go(beranda(), {}, { akar: true }); hitungAntrean();
     muatAwal().then(muatKasirDiam).then(function () { if (S.layar === beranda()) render(); sinkron(); });
     return true;
   }
   function keluar(pesan) {
-    S.sesi = null; simpan('bo_sesi', null); S.data = {}; kasirApi.kosongkanKasir();
+    if (!S.sesi) return;
+    S.sesi = null; simpan('bo_sesi', null); S.data = {}; S.pinTadi = null; kasirApi.kosongkanKasir();
     if (pesan) toast(pesan, true);
-    go(S.perangkat ? 'unitRoster' : 'pilihPeran', {}, { akar: true });
+    go(S.perangkat ? 'unitRoster' : 'pilihPeran', {}, { akar: true }); hitungAntrean();
   }
 
   /* ---------- Beranda pegawai ---------- */
@@ -594,7 +696,7 @@
     var u = S.sesi.user, k = kartuAbsenSaya(u, String(u.unit || 'MP').split(','));
     return {
       judul: 'Binawa Office', nav: 'beranda', pitaDemo: true,
-      html: '<div class="hero">' + gbr3('toko', 'hero-3d') + '<div class="sapaan">' + sapaan() + ',</div><div class="nama">' + esc(u.nama) + '</div><div class="jam angka" data-jam></div><div class="tgl" data-tgl></div><div style="margin-top:14px">' + k.status + '</div></div>' +
+      html: '<div class="hero">' + gbr3('toko', 'hero-3d') + '<div class="sapaan">' + sapaan() + ',</div><div class="nama">' + esc(u.nama) + '</div><div class="jam angka" data-jam></div><div class="tgl" data-tgl></div><div style="margin-top:14px">' + k.status + '</div></div><div id="wadahTahan">' + kartuTertahan() + '</div>' +
         k.tombol + '<button class="tombol penuh besar kuning" style="margin-top:12px" ' + act('keKasir', function () { go('kasir', {}, { akar: true }); }) + '>' + ik3('keranjang') + 'Buka kasir</button>' + kartuShiftSaya(u) +
         (k.jejak.length ? '<div class="kartu"><h2>Aktivitas saya hari ini</h2>' + k.jejak.slice().reverse().map(function (j) {
           return '<div class="baris antara" style="padding:6px 0"><div class="baris">' + (j.tipe === 'masuk' ? '<span class="label">Masuk</span>' : '<span class="label oranye">Pulang</span>') + '<span class="redup kecil">' + esc(namaUnit(j.unit)) + '</span></div><b class="angka">' + fmtJam(j.waktu) + '</b></div>';
@@ -685,7 +787,7 @@
     var ev = {
       id: uid(), tipe: p.mode, userId: p.userId, waktu: now.toISOString(),
       lat: st.lok ? st.lok.lat : null, lng: st.lok ? st.lok.lng : null, akurasi: st.lok ? Math.round(st.lok.akurasi) : null,
-      foto: st.foto, perangkat: S.perangkat ? S.perangkat.nama : 'HP pribadi'
+      foto: st.foto, perangkat: S.perangkat ? S.perangkat.nama : 'HP pribadi', pasti: waktuPasti()
     };
     var info = { mode: p.mode, nama: p.nama, waktu: ev.waktu, unit: st.unit, dariUnit: !!S.perangkat };
     if (masuk) {
@@ -750,9 +852,27 @@
   }
   function bagianDitolak() {
     if (!S.ditolak.length) return '';
-    return '<div class="kartu"><h2>Data yang ditolak server</h2>' + S.ditolak.slice(0, 5).map(function (d) {
-      return '<div class="status-baris">' + ik('awas') + '<span class="kecil"><b>' + esc(d.tipe) + ' · ' + esc(d.nama || '') + ' ' + fmtTgl(d.saat) + ' ' + fmtJam(d.saat) + '</b> — ' + esc(d.pesan) + '</span></div>';
-    }).join('') + '<p class="redup kecil">Laporkan ke manajer agar dikoreksi.</p></div>';
+    return '<div class="kartu perhatian"><h2>Ditolak server (' + S.ditolak.length + ')</h2><p class="redup kecil" style="margin-top:-6px">Data ini belum tercatat di server. Bereskan penyebabnya dulu, lalu kirim ulang. Hapus hanya bila memang tidak perlu.</p>' + S.ditolak.slice(0, 10).map(function (d, i) {
+      return '<div class="baris-tolak"><div class="kecil"><b>' + esc(d.tipe) + ' · ' + esc(d.nama || '') + '</b> <span class="redup">' + fmtTgl(d.saat) + ' ' + fmtJam(d.saat) + '</span><div style="color:var(--merah)">' + esc(d.pesan) + '</div></div><div class="baris" style="margin-top:8px">' +
+        (d.it ? '<button class="tombol kecil kedua" ' + act('tk_' + i, function () { ulangTolak(d); }) + '>' + ik('segar') + 'Kirim ulang</button>' : '') +
+        '<button class="tombol kecil garis" ' + act('th_' + i, function () {
+          konfirmasi('Hapus data ini?', d.tipe + ' ' + (d.nama || '') + ' tidak akan tercatat di server dan tidak bisa dikembalikan.', 'Hapus', true).then(function (y) { if (y) { buangTolak(d); render(); } });
+        }) + '>' + ik('hapus') + 'Hapus</button></div></div>';
+    }).join('') + (S.ditolak.length > 10 ? '<p class="redup kecil">Dan ' + (S.ditolak.length - 10) + ' lagi.</p>' : '') + '</div>';
+  }
+  function buangTolak(d) { S.ditolak = S.ditolak.filter(function (x) { return x !== d; }); simpan('bo_ditolak', S.ditolak); }
+  function ulangTolak(d) {
+    if (!onlineSekarang()) return toast('Belum ada internet.', true);
+    var it = JSON.parse(JSON.stringify(d.it)); it.coba = 0;
+    if (!milikSesi(it)) {
+      if (!bolehTitip()) return toast('Data ini milik ' + (it.nama || 'akun lain') + '. Minta manajer masuk di HP ini untuk mengirimnya.', true);
+      it.titip = true; it.ev.titipan = true;
+    }
+    buangTolak(d);
+    qTambah(it).then(sinkron).then(function () {
+      if (!S.ditolak.some(function (x) { return x.id === it.id; })) toast(S.antrean ? 'Belum terkirim. Dicoba lagi otomatis.' : 'Terkirim.', !!S.antrean);
+      render();
+    });
   }
   LAYAR.akun = function () {
     var u = S.sesi.user;
@@ -760,7 +880,7 @@
       judul: 'Akun', nav: 'akun', pitaDemo: true,
       html: '<div class="kartu baris">' + avatar(u.nama) + '<div><div class="tebal">' + esc(u.nama) + '</div><div class="redup kecil">' + esc(u.peran.charAt(0).toUpperCase() + u.peran.slice(1)) + (u.unit ? ' · ' + String(u.unit).split(',').map(namaUnit).join(', ') : '') + '</div></div></div>' +
         '<div class="kartu"><h2>Penyimpanan</h2><div class="status-baris">' + ik('unggah') + '<span>' + (S.antrean ? S.antrean + ' data menunggu dikirim' : 'Semua data sudah terkirim') + '</span></div><button class="tombol kedua penuh" data-a="pilSinkron">' + ik('segar') + 'Lihat status & kirim</button></div>' +
-        bagianDitolak() + bagianTema() + bagianDemo() +
+        bagianDitolak() + '<div class="kartu rapat">' + itemMenu('pinKu', 'kunci', 'Ganti PIN saya', 'PIN untuk masuk dan absen', function () { S.pinTadi = null; go('gantiPin'); }) + '</div>' + bagianTema() + bagianDemo() +
         '<button class="tombol garis penuh" style="margin-top:8px" ' + act('keluar', tanyaKeluar) + '>' + ik('keluar') + 'Keluar</button>' +
         '<div class="versi">Binawa Office versi ' + Core.VERSI + '</div>',
       setelah: pasangDemo
@@ -768,20 +888,27 @@
   };
   function tanyaKeluar() {
     var pesan = S.antrean ? 'Masih ada ' + S.antrean + ' data belum terkirim. Data tetap tersimpan di HP dan terkirim saat Anda masuk lagi.' : 'Anda perlu PIN untuk masuk lagi.';
-    konfirmasi('Keluar dari akun?', pesan, 'Keluar', true).then(function (y) { if (y) keluar(); });
+    konfirmasi('Keluar dari akun?', pesan, 'Keluar', true).then(function (y) {
+      if (!y) return;
+      var t = S.sesi && S.sesi.token;
+      (onlineSekarang() && S.antrean ? Promise.race([sinkron(), tidur(8000)]) : Promise.resolve()).then(function () {
+        keluar(); if (t) api('keluar', {}, t).catch(function () { });
+      });
+    });
   }
 
   /* ---------- Beranda manajer & pengawas ---------- */
   LAYAR.mBeranda = function () {
     var u = S.sesi.user, man = u.peran === 'manajer';
-    return apiU('bertugas').catch(function (e) { if (e.offline) return null; throw e; }).then(function (r) {
+    /* Sinyal macet tidak boleh menahan beranda: setelah 8 detik ditampilkan tanpa ringkasan absensi */
+    return Promise.race([apiU('bertugas'), tidur(8000).then(function () { return null; })]).catch(function (e) { if (e.offline) return null; throw e; }).then(function (r) {
       var k = man ? kartuAbsenSaya(u, ['MP', 'BK']) : null;
       var isi = '';
       if (r) {
         var hari = r.hariIni.filter(function (a) { return a.status !== 'batal'; });
         var telat = hari.filter(function (a) { return a.telatMenit > 0; }).length;
         var oto = hari.filter(function (a) { return a.otomatis; }).length;
-        var jam = hari.reduce(function (s, a) { return s + (a.menit || 0); }, 0);
+        var jam = ringkasOrang(hari, []).reduce(function (s, o) { return s + o.menit; }, 0);
         isi += '<div class="grid2" style="margin-top:12px">' +
           '<div class="stat hijau">' + ik3('users') + '<div class="n angka">' + r.terbuka.length + '</div><div class="k">Sedang bertugas</div></div>' +
           '<div class="stat biru">' + ik3('kalender') + '<div class="n angka">' + hari.length + '</div><div class="k">Sesi hari ini · ' + durasi(jam) + '</div></div>' +
@@ -791,7 +918,7 @@
           return '<div class="item">' + avatar(a.nama) + '<div class="isi"><div class="t1">' + esc(a.nama) + '</div><div class="t2">Sejak ' + fmtJam(a.masuk) + ' · ' + durasi(Core.selisihMenit(a.masuk, new Date())) + (a.telatMenit ? ' · <span style="color:var(--merah)">telat ' + a.telatMenit + ' m</span>' : '') + '</div></div>' + labelUnit(a.unit) + '</div>';
         }).join('') : '<div class="kosong">' + ik3('users') + '<div>Belum ada yang bertugas.</div></div>') + '</div>';
       } else {
-        isi += '<div class="kartu kosong">' + ik3('offline') + '<div>Sedang offline. Ringkasan akan tampil saat ada internet.</div></div>';
+        isi += '<div class="kartu kosong">' + ik3('offline') + '<div>Internet tidak ada atau lambat. Ringkasan akan tampil saat sinyal membaik.</div></div>';
       }
       var pintas = '<div class="judul-bagian">Pintasan</div><div class="kartu rapat">' +
         itemMenu('pRekap', 'jam', 'Rekap absensi', 'Per orang, per unit, koreksi jam', function () { go('rekap', {}, { akar: true }); }) +
@@ -801,7 +928,8 @@
       return {
         judul: 'Binawa Office', nav: 'mBeranda', pitaDemo: true,
         html: '<div class="hero">' + gbr3('toko', 'hero-3d') + '<div class="sapaan">' + sapaan() + ',</div><div class="nama">' + esc(u.nama) + '</div><div class="baris antara" style="align-items:flex-end"><div><div class="jam angka" data-jam></div><div class="tgl" data-tgl></div></div><span class="lencana">' + (man ? 'Manajer' : 'Pengawas') + '</span></div>' + (k ? '<div style="margin-top:12px">' + k.status + '</div>' : '') + '</div>' +
-          (k ? k.tombol : '') + kasirApi.ringkasJualan() + '<div class="judul-bagian">Absensi hari ini</div>' + isi + pintas
+          (man ? pitaVersi() : '') + '<div id="wadahTahan">' + kartuTertahan() + '</div>' + (S.ditolak.length ? '<button class="kartu tombol-kartu perhatian" ' + act('keTolak', function () { go(man ? 'lainnya' : 'akun', {}, { akar: true }); }) + '><div class="status-baris" style="padding:0">' + ik('awas') + '<span class="kecil"><b>' + S.ditolak.length + ' data ditolak server.</b> Ketuk untuk melihat dan mengirim ulang.</span></div></button>' : '') +
+          (k ? k.tombol : '') + kasirApi.kartuPeriksa() + kasirApi.ringkasJualan() + '<div class="judul-bagian">Absensi hari ini</div>' + isi + pintas
       };
     });
   };
@@ -826,11 +954,11 @@
     sesi.forEach(function (a) {
       if (a.status === 'batal') return;
       var o = per[a.userId] = per[a.userId] || { userId: a.userId, nama: a.nama, menit: 0, sesi: 0, telat: 0, otomatis: 0, terbuka: 0 };
-      o.sesi++; o.menit += a.menit || 0; if (a.telatMenit) o.telat++; if (a.otomatis) o.otomatis++; if (!a.pulang) o.terbuka++;
+      o.sesi++; (o.daftar = o.daftar || []).push(a); if (a.telatMenit) o.telat++; if (a.otomatis) o.otomatis++; if (!a.pulang) o.terbuka++;
     });
     return Object.keys(per).map(function (k) {
       var u = pengguna.filter(function (x) { return String(x.id) === String(k); })[0];
-      per[k].peran = u ? u.peran : '';
+      per[k].peran = u ? u.peran : ''; per[k].menit = Core.menitGabung(per[k].daftar); // jam tumpang tindih dihitung sekali
       return per[k];
     }).sort(function (a, b) { return b.menit - a.menit; });
   }
@@ -839,7 +967,7 @@
     var r = rentang(periode, p.dari, p.sampai);
     return apiU('rekap', { dari: r[0].toISOString(), sampai: r[1].toISOString() }).then(function (d) {
       var sesi = d.sesi.filter(function (a) { return unit === 'semua' || a.unit === unit; });
-      S.data.rekap = { sesi: sesi, pengguna: d.pengguna, label: r[2], dari: r[0], sampai: r[1] };
+      S.data.rekap = { sesi: sesi, tabrakan: Core.sesiTabrakan(d.sesi), pengguna: d.pengguna, label: r[2], dari: r[0], sampai: r[1] };
       var orang = ringkasOrang(sesi, d.pengguna);
       var total = orang.reduce(function (s, o) { return s + o.menit; }, 0);
       var telat = orang.reduce(function (s, o) { return s + o.telat; }, 0);
@@ -883,9 +1011,9 @@
     });
   }
   function unduhCsv(sesi, r) {
-    var baris = [['Tanggal', 'Nama', 'Unit', 'Masuk', 'Pulang', 'Durasi (menit)', 'Terlambat (menit)', 'Pulang otomatis', 'Status', 'Catatan', 'Dikoreksi oleh', 'Alasan koreksi']];
+    var baris = [['Tanggal', 'Nama', 'Unit', 'Masuk', 'Pulang', 'Durasi (menit)', 'Terlambat (menit)', 'Pulang otomatis', 'Status', 'Catatan', 'Dikoreksi oleh', 'Alasan koreksi', 'Jam bertabrakan']], tabrakan = Core.sesiTabrakan(sesi);
     sesi.slice().sort(function (a, b) { return a.masuk < b.masuk ? -1 : 1; }).forEach(function (a) {
-      baris.push([fmtTgl(a.masuk), a.nama, namaUnit(a.unit), fmtJam(a.masuk), a.pulang ? fmtJam(a.pulang) : '', a.menit == null ? '' : a.menit, a.telatMenit, a.otomatis ? 'ya' : '', a.status, a.catatan, a.dikoreksiOleh, a.alasanKoreksi]);
+      baris.push([fmtTgl(a.masuk), a.nama, namaUnit(a.unit), fmtJam(a.masuk), a.pulang ? fmtJam(a.pulang) : '', a.menit == null ? '' : a.menit, a.telatMenit, a.otomatis ? 'ya' : '', a.status, a.catatan, a.dikoreksiOleh, a.alasanKoreksi, tabrakan[a.id] ? 'ya' : '']);
     });
     var csv = '\ufeff' + baris.map(function (b) { return b.map(function (x) { var s = String(x == null ? '' : x); return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';'); }).join('\n');
     var a = document.createElement('a');
@@ -900,7 +1028,7 @@
       var sesi = d.sesi.filter(function (a) { return String(a.userId) === String(p.userId); }).sort(function (a, b) { return a.masuk < b.masuk ? 1 : -1; });
       var man = peran() === 'manajer';
       var aktif = sesi.filter(function (a) { return a.status !== 'batal'; });
-      var total = aktif.reduce(function (s, a) { return s + (a.menit || 0); }, 0);
+      var total = Core.menitGabung(aktif), tabrakan = d.tabrakan || {};
       var perTgl = {};
       sesi.forEach(function (a) { var k = Core.tglKey(a.masuk); (perTgl[k] = perTgl[k] || []).push(a); });
       var html = '<div class="kartu baris">' + avatar(p.nama) + '<div style="flex:1"><div class="tebal">' + esc(p.nama) + '</div><div class="redup kecil">' + esc(d.label) + '</div></div><div style="text-align:right"><div class="tebal angka">' + durasi(total) + '</div><div class="redup kecil">' + aktif.length + ' sesi</div></div></div>';
@@ -912,6 +1040,8 @@
           if (a.telatMenit) lbl.push('<span class="label merah">Telat ' + a.telatMenit + ' m</span>');
           if (a.otomatis) lbl.push('<span class="label kuning">Pulang otomatis</span>');
           if (a.dikoreksiOleh) lbl.push('<span class="label biru">Dikoreksi</span>');
+          if (tabrakan[a.id]) lbl.push('<span class="label merah">Jam bertabrakan</span>');
+          if (/jam HP/.test(a.catatan)) lbl.push('<span class="label kuning">Jam HP berbeda</span>');
           if (/luar lokasi/.test(a.catatan)) lbl.push('<span class="label oranye">Di luar lokasi</span>');
           return '<div class="item" style="flex-wrap:wrap"><div class="isi"><div class="t1 angka">' + fmtJam(a.masuk) + ' – ' + (a.pulang ? fmtJam(a.pulang) : '…') + ' <span class="redup" style="font-weight:600">· ' + durasi(a.menit) + '</span></div>' +
             '<div class="t2">' + esc(namaUnit(a.unit)) + (a.catatan ? ' · ' + esc(a.catatan) : '') + (a.alasanKoreksi ? ' · koreksi: ' + esc(a.alasanKoreksi) + ' (' + esc(a.dikoreksiOleh) + ')' : '') + '</div>' +
@@ -921,6 +1051,7 @@
         }).join('') + '</div>';
       });
       if (!sesi.length) html += '<div class="kartu kosong">Tidak ada sesi.</div>';
+      if (aktif.some(function (a) { return tabrakan[a.id]; })) html += '<p class="redup kecil" style="margin:12px 4px">Sesi yang jamnya bertabrakan (mis. absen di dua HP) dihitung sekali. Batalkan salah satunya lewat tombol koreksi bila keliru.</p>';
       return { judul: 'Rincian absensi', kembali: true, html: html };
     });
   };
@@ -1133,15 +1264,47 @@
         itemMenu('mJadwal', 'kalender', 'Jadwal operasional', 'Sesi buka per hari, Mart dan Bakaran', function () { go('jadwal'); }) +
         itemMenu('mAtur', 'atur', 'Aturan & struk', 'Toleransi, persentase, teks struk', function () { go('pengaturan'); }) +
         itemMenu('mLok', 'lokasi', 'Lokasi absen', 'Titik BINAWA dan radius', function () { go('lokasi'); }) +
-        itemMenu('mPin', 'kunci', 'PIN bersama', 'PIN manajer & pengawas', function () { go('pinBersama'); }) +
+        itemMenu('mPinKu', 'kunci', 'Ganti PIN saya', 'PIN Anda sendiri', function () { S.pinTadi = null; go('gantiPin'); }) +
+        itemMenu('mPin', 'perisai', 'PIN bersama', 'Untuk pengawas dan manajer baru', function () { go('pinBersama'); }) +
+        itemMenu('mMasuk', 'users', 'HP yang sedang masuk', 'Keluarkan HP yang hilang atau diganti', function () { go('hpMasuk'); }) +
         itemMenu('mHp', 'hp', 'HP unit', 'Jadikan HP ini HP unit, cabut akses', function () { go('hpUnit'); }) +
-        itemMenu('mLog', 'daftar', 'Riwayat aktivitas', 'Siapa mengubah apa', function () { go('log'); }) + '</div>' +
+        itemMenu('mLog', 'daftar', 'Riwayat aktivitas', 'Siapa mengubah apa', function () { go('log'); }) +
+        itemMenu('mCadang', 'unduh', 'Unduh cadangan', 'Simpan salinan data di luar akun Google', function () { go('cadangan'); }) + '</div>' +
         '<div class="judul-bagian">Aplikasi</div>' +
         '<div class="kartu"><div class="status-baris">' + ik('unggah') + '<span>' + (S.antrean ? S.antrean + ' data menunggu dikirim' : 'Semua data sudah terkirim') + '</span></div></div>' +
-        bagianDitolak() + bagianTema() + bagianDemo() +
+        '<div id="wadahTahan">' + kartuTertahan() + '</div>' + bagianDitolak() + bagianTema() + bagianDemo() +
         '<button class="tombol garis penuh" style="margin-top:8px" ' + act('keluarM', tanyaKeluar) + '>' + ik('keluar') + 'Keluar</button>' +
-        '<div class="versi">Binawa Office versi ' + Core.VERSI + '</div>',
+        '<div class="versi">Binawa Office versi ' + Core.VERSI + (S.cache.versiServer && S.cache.versiServer !== Core.VERSI ? ' · server ' + esc(S.cache.versiServer) : '') + '</div>',
       setelah: pasangDemo
+    };
+  };
+  LAYAR.hpMasuk = function () {
+    return apiU('sesiDaftar').then(function (d) {
+      return {
+        judul: 'HP yang sedang masuk', kembali: true,
+        html: '<p class="redup kecil" style="margin:4px">Keluarkan HP yang hilang, dijual, atau milik orang yang sudah berhenti. HP yang tidak dipakai 30 hari keluar sendiri. HP unit diatur di Lainnya, HP unit.</p><div class="kartu rapat">' + (d.sesi.map(function (x) {
+          return '<div class="item">' + avatar(x.nama) + '<div class="isi"><div class="t1">' + esc(x.nama) + '</div><div class="t2">' + esc(x.perangkat || 'HP') + ' · ' + esc(x.peran) + '</div><div class="t2">Terakhir ' + fmtTgl(x.terakhir) + ' ' + fmtJam(x.terakhir) + '</div></div>' + (x.ini ? '<span class="label">HP ini</span>' : '<button class="tombol kecil garis" ' + act('sc_' + x.id, function () {
+            konfirmasi('Keluarkan HP ' + x.nama + '?', 'HP itu harus memasukkan PIN lagi. Data yang belum terkirim tetap tersimpan di HP itu.', 'Keluarkan', true).then(function (y) { if (y) apiU('sesiCabut', { id: x.id }).then(function () { toast('HP dikeluarkan.'); render(); }).catch(function (e) { toast(e.pesan, true); }); });
+          }) + '>Keluarkan</button>') + '</div>';
+        }).join('') || '<div class="kosong kecil">Belum ada.</div>') + '</div>'
+      };
+    });
+  };
+  LAYAR.cadangan = function () {
+    return {
+      judul: 'Cadangan data', kembali: true,
+      html: '<div class="kartu"><div class="baris"><div class="ikon-bulat">' + ik3('perisai') + '</div><div><div class="tebal">Salinan harian berjalan sendiri</div><div class="redup kecil">Server menyalin seluruh data ke Google Drive setiap hari dan menyimpan 14 hari terakhir ditambah tanggal 1 tiap bulan.</div></div></div></div>' +
+        '<div class="kartu"><h2>Simpan di luar akun Google</h2><p class="redup kecil" style="margin-top:-6px">Bila akun Google-nya terkunci atau terhapus, salinan di Drive ikut hilang. Unduh berkas ini sebulan sekali dan simpan di laptop atau akun lain. Isinya seluruh data termasuk harga beli, tanpa PIN dan foto, jadi jangan dibagikan di grup.</p><button class="tombol penuh" id="unduhCad">' + ik('unduh') + 'Unduh cadangan</button><p class="redup kecil" id="infoCad" style="margin-bottom:0">' + (S.cache.cadangan ? 'Terakhir diunduh dari HP ini: ' + fmtTgl(S.cache.cadangan) : 'Belum pernah diunduh dari HP ini.') + '</p></div>',
+      setelah: function () {
+        document.getElementById('unduhCad').onclick = function () {
+          var b = this; b.disabled = true;
+          apiU('cadangan').then(function (d) {
+            var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d)], { type: 'application/json' }));
+            a.download = 'cadangan-binawa-' + Core.tglKey(new Date()) + '.json'; document.body.appendChild(a); a.click(); a.remove();
+            S.cache.cadangan = new Date().toISOString(); simpanCache(); toast('Cadangan diunduh.'); render();
+          }).catch(function (e) { b.disabled = false; toast(e.pesan, true); });
+        };
+      }
     };
   };
 
@@ -1152,14 +1315,14 @@
       var bagian = function (k, judul) {
         var list = grup[k].sort(function (a, b) { return (b.aktif - a.aktif) || a.nama.localeCompare(b.nama); });
         return '<div class="judul-bagian">' + judul + ' (' + list.filter(function (u) { return u.aktif; }).length + ')</div><div class="kartu rapat">' + (list.length ? list.map(function (u) {
-          return '<button class="item" ' + act('u_' + u.id, function () { formPengguna(u); }) + ' style="' + (u.aktif ? '' : 'opacity:.5') + '">' + avatar(u.nama) + '<div class="isi"><div class="t1">' + esc(u.nama) + '</div><div class="t2">' + (u.peran === 'pegawai' ? String(u.unit).split(',').map(namaUnit).join(' · ') : u.peran) + (u.aktif ? '' : ' · nonaktif') + '</div></div>' + ik('edit', 'panah') + '</button>';
+          return '<button class="item" ' + act('u_' + u.id, function () { formPengguna(u); }) + ' style="' + (u.aktif ? '' : 'opacity:.5') + '">' + avatar(u.nama) + '<div class="isi"><div class="t1">' + esc(u.nama) + '</div><div class="t2">' + (u.peran === 'pegawai' ? String(u.unit).split(',').map(namaUnit).join(' · ') : u.peran) + (u.peran === 'manajer' && u.aktif && u.punyaPin === false ? ' · <span style="color:var(--merah)">belum punya PIN sendiri</span>' : '') + (u.aktif ? '' : ' · nonaktif') + '</div></div>' + ik('edit', 'panah') + '</button>';
         }).join('') : '<div class="kosong kecil">Belum ada.</div>') + '</div>';
       };
       return {
         judul: 'Pegawai & pengguna', kembali: true,
         html: '<button class="tombol penuh" ' + act('tambahU', function () { formPengguna(null); }) + '>' + ik('plus') + 'Tambah orang</button>' +
           bagian('pegawai', 'Pegawai') + bagian('manajer', 'Manajer') + bagian('pengawas', 'Pengawas / pengasuh') +
-          '<p class="redup kecil" style="margin:12px 4px">Manajer dan pengawas memakai PIN bersama (atur di Lainnya → PIN bersama). Pegawai punya PIN sendiri.</p>'
+          '<p class="redup kecil" style="margin:12px 4px">Pegawai dan manajer punya PIN sendiri. Pengawas boleh memakai PIN bersama (Lainnya, PIN bersama). Bila ada yang lupa PIN, ketuk namanya lalu isi PIN baru.</p>'
       };
     });
   };
@@ -1169,11 +1332,14 @@
     lembar('<h3>' + (baru ? 'Tambah orang' : 'Ubah ' + esc(u.nama)) + '</h3>' +
       '<div class="medan"><label>Nama</label><input class="input" id="uNama" value="' + esc(u ? u.nama : '') + '" placeholder="Nama lengkap atau panggilan"></div>' +
       '<div class="medan"><label>Peran</label><div class="chips" id="uPeran">' + [['pegawai', 'Pegawai'], ['manajer', 'Manajer'], ['pengawas', 'Pengawas']].map(function (p) { return '<button class="chip ' + (st.peran === p[0] ? 'aktif' : '') + '" data-p="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div></div>' +
-      '<div id="uPegawai"><div class="medan"><label>Unit yang dijaga</label>' + Object.keys(Core.UNIT_JAGA).map(function (k) { return '<label class="cek"><input type="checkbox" data-u="' + k + '" ' + (st.unit.indexOf(k) >= 0 ? 'checked' : '') + '>' + Core.UNIT_JAGA[k] + '</label>'; }).join('') + '</div>' +
-      '<div class="medan"><label>PIN 6 angka ' + (baru ? '' : '(kosongkan bila tidak diganti)') + '</label><input class="input angka" id="uPin" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="off"></div></div>' +
+      '<div id="uPegawai"><div class="medan"><label>Unit yang dijaga</label>' + Object.keys(Core.UNIT_JAGA).map(function (k) { return '<label class="cek"><input type="checkbox" data-u="' + k + '" ' + (st.unit.indexOf(k) >= 0 ? 'checked' : '') + '>' + Core.UNIT_JAGA[k] + '</label>'; }).join('') + '</div></div>' +
+      '<div class="medan"><label>PIN 6 angka <span id="uPinKet"></span></label><input class="input angka" id="uPin" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="off"></div>' +
       (baru ? '' : '<label class="saklar"><span>Akun aktif</span><input type="checkbox" id="uAktif" ' + (u.aktif ? 'checked' : '') + '></label>') +
       '<button class="tombol penuh" id="uSimpan" style="margin-top:8px">' + ik('cek') + 'Simpan</button>', function (el) {
-      var tampilPeran = function () { el.querySelector('#uPegawai').style.display = st.peran === 'pegawai' ? '' : 'none'; };
+      var tampilPeran = function () {
+        el.querySelector('#uPegawai').style.display = st.peran === 'pegawai' ? '' : 'none';
+        el.querySelector('#uPinKet').textContent = !baru ? '(kosongkan bila tidak diganti)' : st.peran === 'pengawas' ? '(kosongkan bila memakai PIN bersama)' : '';
+      };
       tampilPeran();
       el.querySelector('#uPeran').onclick = function (e) {
         var b = e.target.closest('[data-p]'); if (!b) return;
@@ -1188,7 +1354,8 @@
           unit: [].slice.call(el.querySelectorAll('[data-u]')).filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-u'); }),
           pin: el.querySelector('#uPin').value, aktif: u ? el.querySelector('#uAktif').checked : true
         };
-        if (data.peran !== 'pegawai') { data.unit = []; data.pin = ''; }
+        if (data.peran !== 'pegawai') data.unit = [];
+        if (baru && !data.pin && data.peran !== 'pengawas') return toast('Isi PIN 6 angka.', true);
         if (data.pin && !Core.pinValid(data.pin)) return toast('PIN harus 6 angka.', true);
         apiU('penggunaSimpan', data).then(function () { tutupLembar(); toast('Tersimpan.' + (data.pin ? ' Beri tahu PIN ke ' + data.nama + '.' : '')); render(); }).catch(function (e) { toast(e.pesan, true); });
       };
@@ -1250,12 +1417,19 @@
       return {
         judul: 'Aturan', kembali: true,
         html: '<div class="kartu"><h2>Umum</h2><div class="medan"><label>Nama usaha (tampil di struk & laporan)</label><input class="input" data-k="namaUsaha" data-teks value="' + esc(p.namaUsaha) + '"></div></div>' +
-          '<div class="kartu"><h2>Absensi</h2>' + medan('toleransiMenit', 'Toleransi terlambat', 'menit') + medan('durasiDefaultJam', 'Lupa pulang di luar jadwal ditutup setelah', 'jam') + medan('logoutHpUnitMenit', 'HP unit kembali ke daftar nama setelah diam', 'menit') +
+          '<div class="kartu"><h2>Absensi</h2>' + medan('toleransiMenit', 'Toleransi terlambat', 'menit') + medan('lemburMaksMenit', 'Absen pulang masih bisa sampai lewat jam tutup', 'menit') + medan('durasiDefaultJam', 'Lupa pulang di luar jadwal ditutup setelah', 'jam') + medan('logoutHpUnitMenit', 'HP unit kembali ke daftar nama setelah diam', 'menit') +
           '<label class="saklar"><span>Wajib foto saat absen</span><input type="checkbox" data-k="wajibFoto" ' + (p.wajibFoto ? 'checked' : '') + '></label></div>' +
           '<div class="kartu"><h2>Bisyaroh (bawaan)</h2><p class="redup kecil" style="margin-top:-6px">Gaji + operasional + saving harus 100%.</p>' + medan('persenGaji', 'Pos gaji', '%') + medan('persenOperasional', 'Pos operasional', '%') + medan('persenSaving', 'Pos saving', '%') + medan('persenPegawai', 'Bagian pegawai dari pos gaji (sisanya manajer)', '%') + '</div>' +
           '<div class="kartu"><h2>Kasir & struk</h2>' + [['strukKepala', 'Judul struk Mart + Printing'], ['strukKepalaBakaran', 'Judul struk Bakaran'], ['strukKaki', 'Penutup struk']].map(function (x) { return '<div class="medan"><label>' + x[1] + '</label><input class="input" data-k="' + x[0] + '" data-teks value="' + esc(p[x[0]]) + '"></div>'; }).join('') + medan('stokMinBawaan', 'Stok dianggap menipis bila tinggal', 'buah') + medan('diskonMaksPersen', 'Batas diskon Printing oleh pegawai', '%') + '</div>' +
+          '<div class="kartu"><h2>Kode QRIS</h2><p class="redup kecil" style="margin-top:-6px">Dipakai kasir untuk membuat QRIS dengan nominal. Ganti bila QRIS usaha berganti.</p><div class="status-baris" id="qLihat"></div><button class="tombol kedua penuh" id="qScan">' + ik('kamera') + 'Scan QRIS yang tercetak</button><div class="medan"><label>Atau tempel isi kodenya</label><textarea class="input" id="qIsi" data-k="qrisIsi" data-teks style="min-height:90px;font-size:13px;word-break:break-all">' + esc(p.qrisIsi) + '</textarea></div></div>' +
           '<button class="tombol penuh besar" id="simpanAtur">' + ik('cek') + 'Simpan</button>',
         setelah: function () {
+          var qi = document.getElementById('qIsi'), lihatQ = function () {
+            var t = qi.value.trim() && Core.bacaQris(qi.value.trim()), isi = function (k) { return t ? (t.filter(function (x) { return x[0] === k; })[0] || ['', ''])[1] : ''; };
+            document.getElementById('qLihat').innerHTML = t ? ik('cek') + '<span>Atas nama <b>' + esc(isi('59')) + '</b>, ' + esc(isi('60')) + '</span>' : ik('awas') + '<span style="color:var(--merah)">' + (qi.value.trim() ? 'Isi QRIS tidak terbaca benar.' : 'Kosong. Kasir akan meminta pembeli scan QRIS cetak.') + '</span>';
+          };
+          qi.oninput = lihatQ; lihatQ();
+          document.getElementById('qScan').onclick = function () { kasirApi.pindaiKamera(function (kode) { if (!Core.bacaQris(kode)) return toast('Itu bukan kode QRIS.', true); qi.value = kode; lihatQ(); toast('QRIS terbaca. Ketuk Simpan di bawah.'); }, false, true); };
           document.getElementById('simpanAtur').onclick = function () {
             var baru = {};
             document.querySelectorAll('[data-k]').forEach(function (el) {
@@ -1328,7 +1502,7 @@
 
   LAYAR.pinBersama = function () {
     var form = function (peranPin) {
-      lembar('<h3>Ganti PIN ' + peranPin + '</h3><p class="redup kecil">' + (peranPin === 'manajer' ? 'Semua manajer akan keluar dan masuk lagi dengan PIN baru.' : 'Semua pengawas akan keluar dan masuk lagi dengan PIN baru.') + '</p>' +
+      lembar('<h3>Ganti PIN ' + peranPin + '</h3><p class="redup kecil">' + (peranPin === 'manajer' ? 'Hanya dipakai manajer yang belum membuat PIN sendiri. Manajer yang sudah punya PIN tidak terpengaruh.' : 'Pengawas yang memakai PIN bersama akan keluar dan masuk lagi dengan PIN baru.') + '</p>' +
         '<div class="medan"><label>PIN baru (6 angka)</label><input class="input angka" id="pin1" inputmode="numeric" maxlength="6" type="password" autocomplete="off"></div>' +
         '<div class="medan"><label>Ulangi PIN baru</label><input class="input angka" id="pin2" inputmode="numeric" maxlength="6" type="password" autocomplete="off"></div>' +
         '<button class="tombol penuh" id="okPin">' + ik('kunci') + 'Ganti PIN</button>', function (el) {
@@ -1339,16 +1513,16 @@
           apiU('gantiPinBersama', { peran: peranPin, pinBaru: a }).then(function (r) {
             tutupLembar();
             if (r.keluar) keluar('PIN manajer diganti. Silakan masuk dengan PIN baru.');
-            else toast('PIN pengawas diganti.');
+            else toast('PIN bersama ' + peranPin + ' diganti.');
           }).catch(function (e) { toast(e.pesan, true); });
         };
       });
     };
     return {
       judul: 'PIN bersama', kembali: true,
-      html: '<p class="redup kecil" style="margin:4px">Semua manajer memakai satu PIN yang sama; semua pengawas memakai PIN lain. Setelah memasukkan PIN, setiap orang memilih namanya sendiri.</p>' +
-        '<div class="kartu rapat">' + itemMenu('pinM', 'perisai', 'Ganti PIN manajer', 'Ganti bila ada manajer yang berhenti', function () { form('manajer'); }) +
-        itemMenu('pinP', 'users', 'Ganti PIN pengawas', 'Untuk pengawas dan pengasuh', function () { form('pengawas'); }) + '</div>'
+      html: '<p class="redup kecil" style="margin:4px">PIN bersama hanya untuk pengawas, dan untuk manajer yang belum membuat PIN sendiri. Setelah seorang manajer membuat PIN, PIN bersama tidak berlaku lagi untuknya.</p>' +
+        '<div class="kartu rapat">' + itemMenu('pinM', 'perisai', 'PIN bersama manajer', 'Dipakai sekali saat manajer masuk pertama', function () { form('manajer'); }) +
+        itemMenu('pinP', 'users', 'PIN bersama pengawas', 'Untuk pengawas dan pengasuh', function () { form('pengawas'); }) + '</div>'
     };
   };
 
@@ -1419,13 +1593,13 @@
     return {
       judul: pr.nama || 'HP unit',
       html: '<div class="hero" style="padding:16px 20px"><div class="baris antara" style="align-items:flex-end"><div><div class="jam angka" data-jam style="font-size:36px"></div><div class="tgl" data-tgl></div></div><span class="lencana">' + esc(namaUnit(pr.unit)) + '</span></div></div>' +
-        '<div class="judul-bagian">Ketuk nama Anda</div>' +
+        '<div id="wadahTahan">' + kartuTertahan() + '</div><div class="judul-bagian">Ketuk nama Anda</div>' +
         (roster.length ? '<div class="roster">' + roster.map(function (u) {
           var a = sesiAktif(u.id), bertugas = a && !a.kadaluarsa;
           return '<button ' + act('r_' + u.id, function () { go('unitPin', { userId: u.id }); }) + '>' + (bertugas ? '<span class="label">Bertugas</span>' : '') + avatar(u.nama) + '<span>' + esc(u.nama) + '</span>' + (bertugas ? '<span class="redup kecil" style="font-weight:600">sejak ' + fmtJam(a.masuk) + '</span>' : '<span class="redup kecil" style="font-weight:600">&nbsp;</span>') + '</button>';
         }).join('') + '</div>' : '<div class="kartu kosong">' + ik3('users') + '<div>Belum ada pegawai untuk unit ini, atau data belum termuat. Sambungkan internet sekali.</div><button class="tombol kedua" style="margin-top:10px" ' + act('muatUlang', function () { muatAwal().then(render); }) + '>' + ik('segar') + 'Muat ulang</button></div>') +
-        '<button class="tombol garis penuh" style="margin-top:22px" ' + act('keluarUnit', function () { go('loginPin', { peran: 'manajer', keluarUnit: true }); }) + '>' + ik('kunci') + 'Kelola (PIN manajer)</button>' +
-        (DEMO ? '<div class="kartu kecil" style="margin-top:12px"><b>Demo:</b> PIN semua pegawai 111111.</div>' : '') +
+        '<button class="tombol garis penuh" style="margin-top:22px" ' + act('keluarUnit', function () { go('loginPegawai', { peran: 'manajer', keluarUnit: true }); }) + '>' + ik('kunci') + 'Kelola (PIN manajer)</button>' +
+        bagianDitolak() + (DEMO ? '<div class="kartu kecil" style="margin-top:12px"><b>Demo:</b> PIN semua pegawai 111111.</div>' : '') +
         '<div class="versi">Binawa Office ' + Core.VERSI + '</div>'
     };
   };
@@ -1438,55 +1612,42 @@
       setelah: function () {
         aturDiam();
         pasangPin('padUnit', function (pin) {
-          if (Core.hashPin(S.perangkat.salt, u.id, pin) !== u.pinHash) return 'PIN salah.';
-          S.unitUser = u;
+          /* Salah 5 kali: nama ini dikunci 5 menit di HP ini, juga tanpa internet */
+          var salah = muat('bo_salah') || {}, s = salah[u.id];
+          if (s && s.n >= 5 && s.sampai > Date.now()) return 'Terlalu banyak PIN salah. Coba lagi ' + Math.ceil((s.sampai - Date.now()) / 60000) + ' menit lagi.';
+          var h = Core.hashPin(S.perangkat.salt, u.id, pin);
+          if (u.kunci ? Core.perasPin(h, S.perangkat.id) !== u.kunci : !u.pinHash || h !== u.pinHash) {
+            salah[u.id] = { n: (s && s.sampai > Date.now() ? s.n : 0) + 1, sampai: Date.now() + 300000 }; simpan('bo_salah', salah);
+            return salah[u.id].n >= 5 ? 'PIN salah 5 kali. Coba lagi 5 menit lagi.' : 'PIN salah.';
+          }
+          delete salah[u.id]; simpan('bo_salah', salah);
+          S.unitUser = u; kasirApi.pulihkanKeranjang();
           go('unitMenu', {}, { akar: true });
           return true;
         });
       }
     };
   };
-  /* Keluar dari mode HP unit: login manajer (online) lalu cabut perangkat */
-  var asliLoginPin = LAYAR.loginPin;
-  LAYAR.loginPin = function (p) {
-    if (!p.keluarUnit) return asliLoginPin(p);
-    return {
-      judul: '', kembali: true, tanpaPil: true,
-      html: '<div style="text-align:center;padding-top:10px"><div class="ikon-bulat" style="margin:0 auto 10px;width:64px;height:64px;border-radius:22px">' + ik3('kunci') + '</div><div class="tebal" style="font-size:22px">PIN Manajer</div><div class="redup">Untuk keluar dari mode HP unit (butuh internet)</div></div>' + pinPad('padKeluar'),
-      setelah: function () {
-        pasangPin('padKeluar', function (pin) {
-          return api('login', { peran: 'manajer', pin: pin }).then(function (r) {
-            var m = r.pilihNama && r.pilihNama[0];
-            if (!m) return 'Belum ada manajer.';
-            var pilih = function (mid) {
-              return api('login', { peran: 'manajer', userId: mid, pin: pin }).then(function (x) {
-                return api('keluarHpUnit', { tokenPerangkat: S.perangkat.token }, x.token).then(function () {
-                  return hitungAntrean().then(function (q) {
-                    if (q.some(function (i) { return i.auth === 'dev'; })) return sinkron();
-                  }).then(function () {
-                    simpan('bo_perangkat', null); S.perangkat = null; S.unitUser = null; kasirApi.kosongkanKasir();
-                    toast('Mode HP unit dimatikan.');
-                    selesaiLogin(x);
-                  });
-                });
-              });
-            };
-            if (r.pilihNama.length === 1) return pilih(m.id).then(function () { return true; });
-            lembar('<h3>Siapa Anda?</h3><div class="kartu rapat">' + r.pilihNama.map(function (x) { return '<button class="item" data-mid="' + esc(x.id) + '">' + avatar(x.nama) + '<div class="isi"><div class="t1">' + esc(x.nama) + '</div></div></button>'; }).join('') + '</div>', function (el) {
-              el.querySelectorAll('[data-mid]').forEach(function (b) { b.onclick = function () { tutupLembar(); pilih(b.getAttribute('data-mid')).catch(function (e) { toast(e.pesan, true); }); }; });
-            });
-            return true;
-          }).catch(function (e) { return e.pesan; });
-        });
-      }
-    };
-  };
+  /* Keluar dari mode HP unit: kirim dulu semua data, baru daftar HP-nya dicabut */
+  function matikanHpUnit(x) {
+    return sinkron().then(function () {
+      var sisa = S.antrean;
+      return sisa ? konfirmasi('Masih ada ' + sisa + ' data belum terkirim', 'Datanya tetap aman di HP ini dan bisa Anda kirim sendiri setelah masuk sebagai manajer.', 'Lanjutkan') : true;
+    }).then(function (y) {
+      if (!y) { api('keluar', {}, x.token).catch(function () { }); go('unitRoster', {}, { akar: true }); return true; }
+      return api('keluarHpUnit', { tokenPerangkat: S.perangkat.token }, x.token).then(function () {
+        simpan('bo_perangkat', null); S.perangkat = null; S.unitUser = null; kasirApi.kosongkanKasir();
+        selesaiLogin(x); toast('Mode HP unit dimatikan.');
+        return true;
+      });
+    });
+  }
 
   /* ================= KASIR (kasir.js) ================= */
   var kasirApi = {
     S: S, LAYAR: LAYAR, IK: IK, FMT: FMT, esc: esc, rp: rp, ik: ik, act: act, go: go, kembali: kembali, render: render, toast: toast, lembar: lembar, tutupLembar: tutupLembar,
     konfirmasi: konfirmasi, angka: angka, formatRibuan: formatRibuan, fmtTgl: fmtTgl, fmtJam: fmtJam, uid: uid, muat: muat, simpan: simpan, avatar: avatar, itemMenu: itemMenu, sapaan: sapaan,
-    peran: peran, setel: setel, rentang: rentang, ik3: ik3, gbr3: gbr3, apiU: apiU, apiD: apiD, qTambah: qTambah, qSemua: qSemua, hitungAntrean: hitungAntrean, sinkron: sinkron, onlineSekarang: onlineSekarang, sesiAktif: sesiAktif, muatPustaka: muatPustaka, demo: DEMO
+    peran: peran, setel: setel, rentang: rentang, ik3: ik3, gbr3: gbr3, apiU: apiU, apiD: apiD, qTambah: qTambah, qSemua: qSemua, hitungAntrean: hitungAntrean, sinkron: sinkron, onlineSekarang: onlineSekarang, sesiAktif: sesiAktif, kartuTertahan: kartuTertahan, waktuPasti: waktuPasti, muatPustaka: muatPustaka, demo: DEMO
   };
   pasangKasir(kasirApi);
 
@@ -1497,17 +1658,35 @@
     var gelap = t === 'gelap' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
     var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = gelap ? '#0d1511' : '#166534';
   }
+  /* Versi baru dipasang diam-diam; aplikasi dimuat ulang hanya saat sedang tidak dipakai mengisi sesuatu */
+  var versiBaru = false, pekerja = null, cekVersi = Date.now();
+  function amanMuatUlang() {
+    return ['pilihPeran', 'beranda', 'mBeranda', 'unitRoster'].indexOf(S.layar) >= 0 && !document.getElementById('latar') && !S.sedangSinkron && !S.keranjang.MP.length && !S.keranjang.BK.length;
+  }
+  function kembaliTerlihat() {
+    sinkron(); perbaruiJam();
+    if (pekerja && Date.now() - cekVersi > 1800000) { cekVersi = Date.now(); pekerja.update().catch(function () { }); }
+    if (Date.now() - (S.awalPada || 0) > 6 * 3600000 && onlineSekarang()) muatAwal();
+  }
   function mulai() {
     terapkanTema();
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () { });
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      var sudahAda = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!sudahAda) { sudahAda = true; return; } // pemasangan pertama, bukan pembaruan
+        versiBaru = true; if (amanMuatUlang()) location.reload();
+      });
+      navigator.serviceWorker.register('sw.js').then(function (r) { pekerja = r; }).catch(function () { });
+    }
     window.addEventListener('online', function () { perbaruiPil(); sinkron(); });
     window.addEventListener('offline', perbaruiPil);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) { sinkron(); perbaruiJam(); } });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) kembaliTerlihat(); });
     setInterval(function () { if (S.antrean && onlineSekarang()) sinkron(); }, 20000);
     setInterval(perbaruiJam, 1000);
+    kasirApi.pulihkanKeranjang();
     go(beranda(), {}, { akar: true });
     hitungAntrean();
-    muatAwal().then(muatKasirDiam).then(function () {
+    muatAwal().then(function () { if (S.sesi && S.sesi.buatPin && !S.perangkat) go('gantiPin', {}, { akar: true }); return muatKasirDiam(); }).then(function () {
       if (['beranda', 'mBeranda', 'unitRoster'].indexOf(S.layar) >= 0) render();
       sinkron();
     });
