@@ -34,6 +34,12 @@ var Buku = (function () {
     return Math.ceil(Math.round(beliBaru * kali) / 500) * 500;
   }
 
+  /* Harga beli rata-rata: sisa stok lama tetap bernilai harga lamanya. Stok atau harga lama tidak diketahui: pakai harga nota. */
+  function hargaRata(stok, hargaLama, masuk, nilai) {
+    if (!(masuk > 0)) return num(hargaLama);
+    if (stok === null || !(stok > 0) || hargaLama === '' || hargaLama === null || hargaLama === undefined) return bulat2(nilai / masuk);
+    return bulat2((stok * num(hargaLama) + nilai) / (stok + masuk));
+  }
   /* Hitung baris belanja: potongan seluruh nota dibagi rata menurut nilai, lalu modal per satuan jual */
   function hitungBelanja(items, potongan) {
     var kotor = jml(items, function (i) { return i.subtotal; }), pot = Math.min(Math.max(0, num(potongan)), kotor), sisa = pot, h;
@@ -237,6 +243,7 @@ var Buku = (function () {
     Object.keys(UNIT).forEach(function (u) { var x = lr.unit[u]; if (x.omzet || x.laba) b.push('• ' + UNIT[u] + ': ' + rp(x.laba)); });
     if (lr.biayaBersama) b.push('Biaya bersama: ' + rp(lr.biayaBersama));
     if (lr.biayaBersama || lr.selisihLaci) b.push('*Laba bersih: ' + rp(lr.bersih) + '*');
+    if (lr.adaBisyaroh) b.push('Bisyaroh: ' + rp(lr.bisyaroh), '*Laba akhir: ' + rp(lr.akhir) + '*');
     b.push('', 'Belanja & pengeluaran: ' + rp(l.arus.keluar));
     if (l.jual.bon) b.push('Bon belum dibayar (periode ini): ' + rp(l.jual.bon));
     if (l.jual.laris.length) b.push('', 'Terlaris: ' + l.jual.laris.slice(0, 3).map(function (x) { return x.nama + ' (' + x.jumlah + ')'; }).join(', '));
@@ -262,18 +269,43 @@ var Buku = (function () {
     function akunSah(x, utang) { if (!AKUN[x] && !(utang && x === 'UTANG')) gagal('Pilih uangnya dari mana.'); return x; }
     function unitSah(x, bersama) { if (!UNIT[x] && !(bersama && x === 'BERSAMA')) gagal('Pilih unit.'); return x; }
 
+    /* ---------- Periode yang labanya sudah dipakai untuk bisyaroh ----------
+     * Angkanya tidak boleh berubah lagi. Catatan yang datang sesudah bisyaroh disimpan (nota menyusul, retur, pembatalan,
+     * belanja bertanggal mundur) tetap dicatat pada tanggalnya untuk stok dan kas, tetapi masuk ke laba periode sesudahnya. */
+    function daftarKunci() {
+      return db.all('Bisyaroh').map(function (b) { var i = {}; try { i = JSON.parse(b.inputJson || '{}'); } catch (e) { i = {}; } return { id: String(b.id), awal: tglKey(b.dari), akhir: tglKey(new Date(new Date(b.sampai).getTime() - 1)), dibuat: iso(b.dibuat), beku: !!i.beku }; });
+    }
+    function kunciTgl(L, t) { for (var i = 0; i < L.length; i++) if (L[i].awal <= t && L[i].akhir >= t) return L[i]; return null; }
+    function tglLaba(L, tgl, dibuat) {
+      var k, n = 0; if (!dibuat) return tgl; dibuat = iso(dibuat);
+      while ((k = kunciTgl(L, tgl)) && dibuat > k.dibuat && n++ < 60) { var t = tglKey(dibuat), b = geser(k.akhir, 1); tgl = t > b ? t : b; }
+      return tgl;
+    }
+    /* [[tanggal laba, tanda]]: dicatat (+1), lalu dikembalikan (-1) bila dibatalkan setelah periodenya dikunci */
+    function jejakLaba(L, tgl, dibuat, batal, batalPada) {
+      var t = tglLaba(L, tgl, dibuat); if (!batal) return [[t, 1]];
+      var k = kunciTgl(L, t); return k && batalPada && iso(batalPada) > k.dibuat ? [[t, 1], [tglLaba(L, t, batalPada), -1]] : [];
+    }
+    function dialihkan(tanggal) { var t = tglLaba(daftarKunci(), tanggal, env.now()); return t === tanggal ? '' : t; }
+
     /* ---------- Uang lewat laci kasir ikut tercatat di kas harian ---------- */
     function cekLaci(akun, tanggal) {
       if (!LACI[akun]) return;
       var k = cariId('KasHarian', LACI[akun] + '_' + tanggal);
-      if (k && k.status === 'tutup') gagal('Kas ' + AKUN[akun] + ' tanggal itu sudah ditutup. Pilih sumber uang lain, atau buka lagi kasnya di menu Kas harian.');
+      if (k && k.status === 'tutup') gagal('Kas ' + AKUN[akun] + ' tanggal itu sudah ditutup. Pilih sumber uang lain, atau buka lagi kasnya di menu Laci kasir.');
     }
     function catatLaci(akun, tanggal, waktu, jumlah, untuk, refId, ctx) {
       if (!LACI[akun]) return;
       var id = refId + ':' + akun; if (cariId('KasKeluar', id)) return;
-      db.add('KasKeluar', { id: id, tanggal: tanggal, tempat: LACI[akun], waktu: waktu, jumlah: jumlah, untuk: untuk, oleh: ctx.user.nama, userId: ctx.user.id, status: 'sah', jenis: '', unit: '', kategori: '', refId: refId });
+      db.add('KasKeluar', { id: id, tanggal: tanggal, tempat: LACI[akun], waktu: waktu, jumlah: jumlah, untuk: untuk, oleh: ctx.user.nama, userId: ctx.user.id, status: 'sah', jenis: '', unit: '', kategori: '', refId: refId, diterima: iso(env.now()) });
     }
-    function batalLaci(refId) { db.all('KasKeluar').forEach(function (k) { if (String(k.refId) === String(refId) && k.status !== 'batal') db.update('KasKeluar', k.id, { status: 'batal' }); }); }
+    function batalLaci(refId) { db.all('KasKeluar').forEach(function (k) { if (String(k.refId) !== String(refId) || k.status === 'batal') return; if (String(k.id).indexOf(refId + ':') === 0) db.update('KasKeluar', k.id, { status: 'batal' }); else db.update('KasKeluar', k.id, { refId: '', diterima: iso(env.now()) }); }); } // catatan kasir yang dicocokkan dilepas lagi, bukan dibatalkan
+    /* Uang keluar yang sudah dicatat kasir dan kini dicatat lagi oleh manajer lewat nota: cukup dihitung sekali */
+    function keluarCocok(jumlah, tanggal) {
+      var a1 = geser(tanggal, -10), a2 = geser(tanggal, 10);
+      return db.all('KasKeluar').filter(function (k) { return !k.refId && k.status !== 'batal' && k.jenis !== 'ambil' && k.cek !== 'beda' && num(k.jumlah) === jumlah && String(k.tanggal) >= a1 && String(k.tanggal) <= a2; });
+    }
+    function ringkasKeluar(k) { return { id: String(k.id), tanggal: String(k.tanggal), untuk: String(k.untuk || ''), oleh: String(k.oleh || ''), akun: 'LACI_' + k.tempat, jumlah: num(k.jumlah) }; }
 
     /* ---------- BELANJA ---------- */
     function barisBelanja(p, jumlahItem) {
@@ -283,16 +315,26 @@ var Buku = (function () {
       };
     }
     function itemBelanja(i) {
-      return { id: String(i.id), pembelianId: String(i.pembelianId), namaNota: String(i.namaNota), barangId: String(i.barangId || ''), nama: String(i.nama || i.namaNota), unit: i.unit, jenis: i.jenis, kategori: i.kategori || '', jumlah: num(i.jumlah), isi: num(i.isi) || 1, satuan: String(i.satuan || ''), subtotal: num(i.subtotal), nilai: num(i.nilai), masuk: num(i.masuk), modal: num(i.modal), hargaBeliLama: i.hargaBeliLama === '' ? null : num(i.hargaBeliLama), hargaJualLama: num(i.hargaJualLama), hargaJualBaru: num(i.hargaJualBaru) };
+      return { id: String(i.id), pembelianId: String(i.pembelianId), namaNota: String(i.namaNota), barangId: String(i.barangId || ''), nama: String(i.nama || i.namaNota), unit: i.unit, jenis: i.jenis, kategori: i.kategori || '', jumlah: num(i.jumlah), isi: num(i.isi) || 1, satuan: String(i.satuan || ''), subtotal: num(i.subtotal), nilai: num(i.nilai), masuk: num(i.masuk), modal: num(i.modal), hargaBeliLama: i.hargaBeliLama === '' ? null : num(i.hargaBeliLama), hargaJualLama: num(i.hargaJualLama), hargaJualBaru: num(i.hargaJualBaru), hargaBeliBaru: i.hargaBeliBaru === '' || i.hargaBeliBaru === undefined ? null : num(i.hargaBeliBaru) };
     }
+    /* Ditanyakan sebelum menyimpan: uang yang sama mungkin sudah dicatat kasir, barangnya mungkin sudah ikut hitung fisik */
+    aksi.belanjaCek = function (req) {
+      a.cekAuth(req, ['manajer']); var d = req.data || {}, tanggal = tanggalSah(d.tanggal), ids = {}, L = daftarKunci(); (d.barangIds || []).forEach(function (x) { ids[x] = true; });
+      return {
+        keluar: keluarCocok(num(d.total), tanggal).map(function (k) { var o = ringkasKeluar(k); o.terkunci = !!kunciTgl(L, tglLaba(L, o.tanggal, k.diterima)); return o; }), alih: dialihkan(tanggal),
+        dihitung: db.all('Barang').filter(function (b) { return ids[b.id] && b.opnamePada && tglKey(b.opnamePada) === tanggal; }).map(function (b) { return { id: String(b.id), nama: String(b.nama), pada: iso(b.opnamePada) }; })
+      };
+    };
     aksi.belanjaSimpan = function (req) {
       var ctx = a.cekAuth(req, ['manajer']), d = req.data || {}, id = String(d.id || ''), now = iso(env.now());
       if (!/^[\w-]{6,40}$/.test(id)) gagal('Catatan belanja tidak lengkap.');
       var ada = cariId('Pembelian', id);
       if (ada && ada.status !== 'proses') return { id: id, sudah: true };
-      var tanggal = tanggalSah(d.tanggal), akun = akunSah(d.akun, true), toko = teks(d.toko, 60), daftar = d.items || [], barang = {};
+      var tanggal = tanggalSah(d.tanggal), cocok = d.keluarId ? cariId('KasKeluar', d.keluarId) : null, akun = cocok ? 'LACI_' + cocok.tempat : akunSah(d.akun, true), toko = teks(d.toko, 60), daftar = d.items || [], barang = {};
       if (!daftar.length || daftar.length > 200) gagal('Belum ada barang yang dicatat.');
-      if (!ada) cekLaci(akun, tanggal);
+      if (d.keluarId && (!cocok || cocok.status === 'batal' || (cocok.refId && String(cocok.refId) !== id))) gagal('Uang keluar yang dicocokkan sudah berubah. Buka lagi notanya, lalu simpan ulang.');
+      if (cocok && !cocok.refId) bolehUbahLaba(cocok);
+      if (!ada && !cocok) cekLaci(akun, tanggal);
       if (akun === 'UTANG' && !toko) gagal('Tulis nama tokonya, supaya utangnya jelas ke siapa.');
       db.all('Barang').forEach(function (b) { barang[b.id] = b; });
       var items = daftar.map(function (i, n) {
@@ -318,46 +360,62 @@ var Buku = (function () {
         };
       });
       items.forEach(function (i) { if (i.baru && !(num(i.baru.hargaJual) > 0)) gagal('Isi harga jual untuk barang baru "' + i.nama + '".'); });
-      var h = hitungBelanja(items, d.potongan), waktu = ada ? iso(ada.waktu) : waktuUntuk(tanggal);
+      var h = hitungBelanja(items, d.potongan), waktu = ada ? iso(ada.waktu) : waktuUntuk(tanggal), dihitung = {};
       if (!(h.total > 0)) gagal('Total belanja masih nol.');
+      if (cocok && num(cocok.jumlah) !== h.total) gagal('Jumlahnya tidak sama dengan uang keluar yang dicatat kasir.');
+      /* Disimpan saat offline: yang dipakai jam tombol ditekan, supaya urutannya dengan hitung fisik benar */
+      if (!ada && d.waktu) { var wk = new Date(d.waktu); if (!isNaN(wk.getTime()) && tglKey(wk) === tanggal && wk.getTime() <= env.now().getTime()) waktu = iso(wk); }
+      (d.sudahDihitung || []).forEach(function (x) { dihitung[x] = true; });
       if (!ada) {
         var foto = [], gagalFoto = false;
-        (d.foto || []).slice(0, 8).forEach(function (f, n) { if (!/^data:image\/(jpeg|png|webp);base64,/.test(f)) return; try { foto.push(env.simpanFoto(f, 'Nota ' + tanggal + ' ' + (toko || 'belanja') + ' ' + (n + 1), 'Foto Nota')); } catch (e) { gagalFoto = true; } });
-        db.add('Pembelian', { id: id, tanggal: tanggal, waktu: waktu, toko: toko, total: h.total, potongan: h.potongan, akun: akun, foto: foto.join(','), sumber: d.sumber === 'AI' ? 'AI' : 'manual', catatan: teks(d.catatan, 200) + (gagalFoto ? ' (foto gagal disimpan)' : ''), oleh: ctx.user.nama, status: 'proses', lunasPada: akun === 'UTANG' ? '' : waktu, lunasAkun: akun === 'UTANG' ? '' : akun, alasanBatal: '', dibatalkanOleh: '', dibuat: now });
+        foto = (req.fotoRef || []).slice(0, 8); // sudah disimpan di Drive sebelum antrean server
+        if (!foto.length) (d.foto || []).slice(0, 8).forEach(function (f, n) { if (!/^data:image\/(jpeg|png|webp);base64,/.test(f)) return; try { foto.push(env.simpanFoto(f, 'Nota ' + tanggal + ' ' + (toko || 'belanja') + ' ' + (n + 1), 'Foto Nota')); } catch (e) { gagalFoto = true; } });
+        db.add('Pembelian', { id: id, tanggal: tanggal, waktu: waktu, toko: toko, total: h.total, potongan: h.potongan, akun: akun, foto: foto.join(','), sumber: d.sumber === 'AI' ? 'AI' : 'manual', catatan: teks(d.catatan, 200) + (gagalFoto ? ' (foto gagal disimpan)' : ''), oleh: ctx.user.nama, status: 'proses', lunasPada: akun === 'UTANG' ? '' : cocok ? iso(cocok.waktu) : waktu, lunasAkun: akun === 'UTANG' ? '' : akun, alasanBatal: '', dibatalkanOleh: '', dibuat: now, dibatalkanPada: '' });
       }
-      var tersimpan = {}, baris = [], stok = []; db.all('PembelianItem').forEach(function (x) { if (String(x.pembelianId) === id) tersimpan[x.id] = true; });
+      var tersimpan = {}, baris = [], stok = []; db.all('PembelianItem').forEach(function (x) { if (String(x.pembelianId) === id) tersimpan[x.id] = x; });
+      var persediaan = {}; // barangId -> { q: stok sebelum baris ini, h: harga beli } untuk harga rata-rata
       items.forEach(function (i, n) {
         if (i.baru) {
           var idB = 'n' + id + '-' + (n + 1);
           if (!cariId('Barang', idB)) { a.barangSimpan({ token: req.token, data: { idBaru: idB, nama: teks(i.baru.nama || i.nama, 80), unit: i.unit, jenis: 'barang', kategori: teks(i.baru.kategori, 40), barcode: i.baru.barcode || '', satuan: teks(i.baru.satuan, 12) || 'Pcs', hargaBeli: h.baris[n].modal, hargaJual: i.baru.hargaJual } }); db.update('Barang', idB, { stok: 0 }); }
           i.b = cariId('Barang', idB); i.dibuat = true;
         }
-        var x = h.baris[n], o = {
+        var x = h.baris[n], lalu = tersimpan[id + '-' + (n + 1)], rata = '';
+        if (i.b) {
+          var ps = persediaan[i.b.id] = persediaan[i.b.id] || { q: a.stokDari(i.b), h: i.b.hargaBeli };
+          if (i.jenis === 'bahan') rata = x.modal; else {
+            if (dihitung[i.b.id] && ps.q !== null) ps.q = Math.max(0, ps.q - x.masuk); // hasil hitung fisik sudah berisi barang ini
+            rata = hargaRata(ps.q, ps.h, x.masuk, x.nilai);
+          }
+          ps.q = Math.max(0, ps.q || 0) + x.masuk; ps.h = rata;
+        }
+        var o = {
           id: id + '-' + (n + 1), pembelianId: id, tanggal: tanggal, namaNota: i.nama, barangId: i.b ? i.b.id : '', nama: i.b ? i.b.nama : i.nama, unit: i.unit, jenis: i.jenis, kategori: i.kategori, jumlah: i.jumlah, isi: i.isi, satuan: i.satuan, subtotal: i.subtotal, nilai: x.nilai,
-          masuk: x.masuk, modal: x.modal, hargaBeliLama: i.b && !i.dibuat ? (i.b.hargaBeli === undefined ? '' : i.b.hargaBeli) : '', hargaJualLama: i.b && !i.dibuat ? num(i.b.hargaJual) : 0, hargaJualBaru: i.jualBaru || 0
+          masuk: x.masuk, modal: x.modal, hargaBeliLama: i.b && !i.dibuat ? (i.b.hargaBeli === undefined ? '' : i.b.hargaBeli) : '', hargaJualLama: i.b && !i.dibuat ? num(i.b.hargaJual) : 0, hargaJualBaru: i.jualBaru || 0, hargaBeliBaru: lalu && lalu.hargaBeliBaru !== '' ? lalu.hargaBeliBaru : rata
         };
-        baris.push(o); if (i.b && x.masuk === Math.floor(x.masuk)) stok.push({ barangId: i.b.id, jumlah: x.masuk });
+        baris.push(o); if (i.b && x.masuk === Math.floor(x.masuk)) stok.push({ barangId: i.b.id, jumlah: x.masuk, lewat: !!dihitung[i.b.id] });
       });
       a.tambahBanyak('PembelianItem', baris.filter(function (x) { return !tersimpan[x.id]; }));
-      if (!db.all('MutasiStok').some(function (m) { return String(m.refId) === id && m.jenis === 'masuk'; })) a.mutasikan(stok, { waktu: waktu, jenis: 'masuk', refId: id, oleh: ctx.user.nama, catatan: 'belanja' + (toko ? ' di ' + toko : '') });
-      var belum = 0;
+      var belum = 0, ubahBarang = {}, gantiHarga = [];
       baris.forEach(function (x, n) {
         var i = items[n]; if (!i.b) return;
-        var b = cariId('Barang', i.b.id); if (a.stokDari(b) === null) belum++;
+        var b = i.b; if (a.stokDari(b) === null && !i.dibuat) belum++;
         if (i.dibuat) return;
-        var p = { hargaBeli: x.modal, diubah: now }; if (b.perluCek === 'harga beli kosong') p.perluCek = ''; if (x.hargaJualBaru) p.hargaJual = x.hargaJualBaru;
-        db.update('Barang', b.id, p);
-        if (x.hargaJualBaru && x.hargaJualBaru !== num(x.hargaJualLama)) a.catatLog(ctx.user.nama, 'ubah harga barang', { nama: b.nama, sebelum: { hargaBeli: x.hargaBeliLama, hargaJual: x.hargaJualLama }, sesudah: { hargaBeli: x.modal, hargaJual: x.hargaJualBaru } });
+        var p = ubahBarang[b.id] = ubahBarang[b.id] || {}; p.hargaBeli = x.hargaBeliBaru; p.diubah = now; if (b.perluCek === 'harga beli kosong') p.perluCek = ''; if (x.hargaJualBaru) p.hargaJual = x.hargaJualBaru;
+        if (x.hargaJualBaru && x.hargaJualBaru !== num(x.hargaJualLama)) gantiHarga.push({ nama: b.nama, jual: [x.hargaJualLama, x.hargaJualBaru], beli: [x.hargaBeliLama, x.hargaBeliBaru] });
       });
+      if (!ada || !db.all('MutasiStok').some(function (m) { return String(m.refId) === id && m.jenis === 'masuk'; })) a.mutasikan(stok, { waktu: waktu, jenis: 'masuk', refId: id, oleh: ctx.user.nama, catatan: 'belanja' + (toko ? ' di ' + toko : '') }, ubahBarang);
+      else a.ubahBanyak('Barang', Object.keys(ubahBarang).map(function (k) { return { id: k, ubah: ubahBarang[k] }; }));
+      if (gantiHarga.length) a.catatLog(ctx.user.nama, 'ubah harga barang', gantiHarga.length === 1 ? { nama: gantiHarga[0].nama, sebelum: { hargaBeli: gantiHarga[0].beli[0], hargaJual: gantiHarga[0].jual[0] }, sesudah: { hargaBeli: gantiHarga[0].beli[1], hargaJual: gantiHarga[0].jual[1] } } : { nama: gantiHarga.length + ' barang', barang: gantiHarga });
       /* Ingat pilihan manajer, supaya nota berikutnya langsung cocok */
       var alias = {}, aliasBaru = {}; db.all('AliasNota').forEach(function (x) { alias[x.id] = x; });
       baris.forEach(function (x, n) { if (!items[n].dibuat || x.barangId) { var k = kunci(x.namaNota); if (k) aliasBaru[k] = { id: k, nama: x.namaNota, barangId: x.barangId, isi: x.isi, unit: x.unit, jenis: x.jenis, kategori: x.kategori, diubah: now }; } });
-      var tambah = []; Object.keys(aliasBaru).forEach(function (k) { var l = alias[k], n = aliasBaru[k]; if (!l) tambah.push(n); else if (String(l.barangId) !== String(n.barangId) || num(l.isi) !== num(n.isi) || l.unit !== n.unit || l.jenis !== n.jenis || l.kategori !== n.kategori) db.update('AliasNota', k, n); });
-      a.tambahBanyak('AliasNota', tambah);
-      if (akun !== 'UTANG') catatLaci(akun, tanggal, waktu, h.total, 'Belanja' + (toko ? ' ' + toko : ''), id, ctx);
+      var tambah = [], ganti = []; Object.keys(aliasBaru).forEach(function (k) { var l = alias[k], n = aliasBaru[k]; if (!l) tambah.push(n); else if (String(l.barangId) !== String(n.barangId) || num(l.isi) !== num(n.isi) || l.unit !== n.unit || l.jenis !== n.jenis || l.kategori !== n.kategori) ganti.push({ id: k, ubah: n }); });
+      a.tambahBanyak('AliasNota', tambah); a.ubahBanyak('AliasNota', ganti);
+      if (cocok) db.update('KasKeluar', cocok.id, { refId: id }); else if (akun !== 'UTANG') catatLaci(akun, tanggal, waktu, h.total, 'Belanja' + (toko ? ' ' + toko : ''), id, ctx);
       db.update('Pembelian', id, { status: 'sah' });
       a.catatLog(ctx.user.nama, 'catat belanja', { nama: toko || 'Belanja', total: h.total, baris: baris.length, dari: AKUN[akun] || 'belum dibayar' });
-      a.naikRev(); return { id: id, total: h.total, belumDihitung: belum };
+      a.naikRev(); return { id: id, total: h.total, belumDihitung: belum, alih: dialihkan(tanggal) };
     };
     function belanjaAda(id) { var p = cariId('Pembelian', id); if (!p || p.status === 'proses') gagal('Catatan belanja tidak ditemukan.'); return p; }
     aksi.belanjaDaftar = function (req) {
@@ -388,15 +446,20 @@ var Buku = (function () {
       var ctx = a.cekAuth(req, ['manajer']), d = req.data || {}, p = belanjaAda(d.id), alasan = teks(d.alasan, 200);
       if (p.status === 'batal') return { ok: true }; if (alasan.length < 3) gagal('Alasan pembatalan wajib diisi.');
       var items = db.all('PembelianItem').filter(function (i) { return String(i.pembelianId) === String(p.id) && i.barangId; }).map(itemBelanja);
-      db.update('Pembelian', p.id, { status: 'batal', alasanBatal: alasan, dibatalkanOleh: ctx.user.nama });
-      /* Stok yang sudah dihitung fisik setelah belanja ini tidak diubah lagi (aturan di mutasikan) */
-      if (!db.all('MutasiStok').some(function (m) { return String(m.refId) === String(p.id) && m.jenis === 'batalMasuk'; })) a.mutasikan(items.filter(function (i) { return i.masuk === Math.floor(i.masuk); }).map(function (i) { return { barangId: i.barangId, jumlah: -i.masuk }; }), { waktu: iso(p.waktu), jenis: 'batalMasuk', refId: p.id, oleh: ctx.user.nama, catatan: 'belanja dibatalkan' });
+      db.update('Pembelian', p.id, { status: 'batal', alasanBatal: alasan, dibatalkanOleh: ctx.user.nama, dibatalkanPada: iso(env.now()) });
+      var tetap = {}, ubahB = {}; db.all('MutasiStok').forEach(function (m) { if (String(m.refId) === String(p.id) && m.jenis === 'masuk' && /stok tidak diubah/.test(m.catatan)) tetap[m.barangId] = true; });
+      var sisaQ = {}, kini = {}; db.all('Barang').forEach(function (b) { kini[b.id] = b; sisaQ[b.id] = a.stokDari(b); });
       items.slice().reverse().forEach(function (i) {
-        var b = cariId('Barang', i.barangId), ubah = {}; if (!b) return;
-        if (i.hargaBeliLama !== null && num(b.hargaBeli) === i.modal) ubah.hargaBeli = i.hargaBeliLama;
-        if (i.hargaJualBaru && num(b.hargaJual) === i.hargaJualBaru) ubah.hargaJual = i.hargaJualLama;
-        if (Object.keys(ubah).length) { ubah.diubah = iso(env.now()); db.update('Barang', b.id, ubah); }
+        var b = kini[i.barangId]; if (!b) return; var p0 = ubahB[b.id] = ubahB[b.id] || {}, baru = i.hargaBeliBaru === null ? i.modal : i.hargaBeliBaru, beli = p0.hargaBeli === undefined ? b.hargaBeli : p0.hargaBeli, q = sisaQ[b.id];
+        /* Belum ada belanja lain sesudahnya: kembali ke harga semula. Sudah ada: nilainya dikeluarkan dari harga rata-rata. */
+        if (i.hargaBeliLama !== null && num(beli) === baru) p0.hargaBeli = i.hargaBeliLama;
+        else if (i.hargaBeliBaru !== null && q !== null && q > i.masuk) { var r = bulat2((q * num(beli) - i.nilai) / (q - i.masuk)); if (r > 0) p0.hargaBeli = r; }
+        if (q !== null) sisaQ[b.id] = q - i.masuk;
+        if (i.hargaJualBaru && num(p0.hargaJual === undefined ? b.hargaJual : p0.hargaJual) === i.hargaJualBaru) p0.hargaJual = i.hargaJualLama;
+        if (Object.keys(p0).length) p0.diubah = iso(env.now());
       });
+      /* Stok yang sudah dihitung fisik setelah belanja ini tidak diubah lagi (aturan di mutasikan) */
+      if (!db.all('MutasiStok').some(function (m) { return String(m.refId) === String(p.id) && m.jenis === 'batalMasuk'; })) a.mutasikan(items.filter(function (i) { return i.masuk === Math.floor(i.masuk); }).map(function (i) { return { barangId: i.barangId, jumlah: -i.masuk, lewat: !!tetap[i.barangId] }; }), { waktu: iso(p.waktu), jenis: 'batalMasuk', refId: p.id, oleh: ctx.user.nama, catatan: 'belanja dibatalkan' }, ubahB);
       batalLaci(p.id); a.catatLog(ctx.user.nama, 'batalkan belanja', { nama: p.toko || 'Belanja', total: num(p.total), alasan: alasan });
       a.naikRev(); return { ok: true };
     };
@@ -447,20 +510,21 @@ var Buku = (function () {
 
     /* ---------- KAS & PENGELUARAN ---------- */
     function barisKasBuku(k) {
-      return { id: String(k.id), tanggal: String(k.tanggal), waktu: iso(k.waktu), jenis: k.jenis, unit: k.unit || '', unitLawan: k.unitLawan || '', akun: k.akun || '', akunLawan: k.akunLawan || '', kategori: k.kategori || '', jumlah: num(k.jumlah), keterangan: String(k.keterangan || ''), oleh: k.oleh, status: k.status, sumber: 'Kas' };
+      return { id: String(k.id), tanggal: String(k.tanggal), waktu: iso(k.waktu), jenis: k.jenis, unit: k.unit || '', unitLawan: k.unitLawan || '', akun: k.akun || '', akunLawan: k.akunLawan || '', kategori: k.kategori || '', jumlah: num(k.jumlah), keterangan: String(k.keterangan || ''), oleh: k.oleh, status: k.status, sumber: 'Kas', pos: k.pos || '', dibuat: k.dibuat ? iso(k.dibuat) : '', batalPada: k.dibatalkanPada ? iso(k.dibatalkanPada) : '' };
     }
     /* Uang keluar yang dicatat kasir. Sebelum digolongkan manajer, dihitung sebagai biaya unit penjaganya. */
     function keluarKasir() {
       return db.all('KasKeluar').filter(function (k) { return !k.refId; }).map(function (k) {
-        return { id: String(k.id), tanggal: String(k.tanggal), waktu: iso(k.waktu), jenis: k.jenis === 'ambil' ? 'pindah' : 'biaya', golong: k.jenis || '', unit: k.jenis === 'ambil' ? '' : k.unit || (k.tempat === 'BK' ? 'BAKAR' : 'MART'), unitLawan: '', akun: 'LACI_' + k.tempat, akunLawan: k.jenis === 'ambil' ? 'TUNAI' : '', kategori: k.jenis === 'ambil' ? '' : k.kategori || 'Belum digolongkan', jumlah: num(k.jumlah), keterangan: String(k.untuk || ''), oleh: k.oleh, status: k.status, sumber: 'KasKeluar' };
+        return { id: String(k.id), tanggal: String(k.tanggal), waktu: iso(k.waktu), jenis: k.jenis === 'ambil' ? 'pindah' : 'biaya', golong: k.jenis || '', unit: k.jenis === 'ambil' ? '' : k.unit || (k.tempat === 'BK' ? 'BAKAR' : 'MART'), unitLawan: '', akun: 'LACI_' + k.tempat, akunLawan: k.jenis === 'ambil' ? 'TUNAI' : '', kategori: k.jenis === 'ambil' ? '' : k.kategori || 'Belum digolongkan', jumlah: num(k.jumlah), keterangan: String(k.untuk || ''), oleh: k.oleh, status: k.status, sumber: 'KasKeluar', cek: k.cek || '', dibuat: k.diterima ? iso(k.diterima) : '', batalPada: k.dibatalkanPada ? iso(k.dibatalkanPada) : '' };
       });
     }
+    function belumGolong(semua) { var L = daftarKunci(); return semua.filter(function (k) { return k.sumber === 'KasKeluar' && !k.golong && k.status !== 'batal' && !kunciTgl(L, tglLaba(L, k.tanggal, k.dibuat)); }); }
     aksi.kasSimpan = function (req) {
       var ctx = a.cekAuth(req, ['manajer']), d = req.data || {}, id = String(d.id || ''), j = d.jenis;
       if (!/^[\w-]{6,40}$/.test(id)) gagal('Catatan tidak lengkap.');
       if (cariId('Kas', id)) return { id: id };
       if (!JENIS_KAS[j]) gagal('Pilih jenis catatan.');
-      var tanggal = tanggalSah(d.tanggal), jumlah = a.bulatUang(d.jumlah, 'Jumlah uang'), waktu = waktuUntuk(tanggal), o = { id: id, tanggal: tanggal, waktu: waktu, jenis: j, unit: '', unitLawan: '', akun: '', akunLawan: '', kategori: '', jumlah: jumlah, keterangan: teks(d.keterangan, 160), refId: '', oleh: ctx.user.nama, userId: ctx.user.id, status: 'sah', dibatalkanOleh: '' };
+      var tanggal = tanggalSah(d.tanggal), jumlah = a.bulatUang(d.jumlah, 'Jumlah uang'), waktu = waktuUntuk(tanggal), o = { id: id, tanggal: tanggal, waktu: waktu, jenis: j, unit: '', unitLawan: '', akun: '', akunLawan: '', kategori: '', jumlah: jumlah, keterangan: teks(d.keterangan, 160), refId: '', oleh: ctx.user.nama, userId: ctx.user.id, status: 'sah', dibatalkanOleh: '', dibuat: iso(env.now()), dibatalkanPada: '', pos: '' };
       if (j === 'sesuai') { if (d.akun !== 'TUNAI' && d.akun !== 'BRI') gagal('Yang dicocokkan di sini hanya tunai manajer dan rekening BRI. Uang laci dicocokkan saat tutup kas.'); if (tanggal !== hariIni()) gagal('Saldo dicocokkan untuk saat ini.'); o.akun = d.akun; }
       else if (!(jumlah > 0)) gagal('Isi jumlah uangnya.');
       if (j === 'pinjam' || j === 'kembali') {
@@ -470,7 +534,7 @@ var Buku = (function () {
         o.akun = akunSah(d.akun); cekLaci(o.akun, tanggal);
         if (j === 'pindah') { o.akunLawan = akunSah(d.akunLawan); if (o.akun === o.akunLawan) gagal('Pilih dua tempat uang yang berbeda.'); cekLaci(o.akunLawan, tanggal); }
         if (j === 'biaya' || j === 'masuk') o.unit = unitSah(d.unit, true);
-        if (j === 'biaya') { if (KATEGORI.indexOf(d.kategori) < 0) gagal('Pilih kategori pengeluaran.'); o.kategori = d.kategori; if (o.kategori === 'Belanja bahan' && o.unit !== 'PRINT' && o.unit !== 'BAKAR') gagal('Belanja bahan hanya untuk Printing atau Bakaran. Belanja barang Mart dicatat di menu Belanja.'); }
+        if (j === 'biaya') { if (KATEGORI.indexOf(d.kategori) < 0) gagal('Pilih kategori pengeluaran.'); o.kategori = d.kategori; if (o.kategori === 'Belanja bahan' && o.unit !== 'PRINT' && o.unit !== 'BAKAR') gagal('Belanja bahan hanya untuk Printing atau Bakaran. Belanja barang Mart dicatat di menu Belanja.'); if (d.pos === 'SAVING' && o.unit === 'BERSAMA') o.pos = 'SAVING'; }
         if (j === 'titipan') { o.kategori = teks(d.pemilik, 60); if (!o.kategori) gagal('Pilih pemilik titipan.'); }
         if (o.keterangan.length < 3) { if (j === 'biaya' || j === 'masuk') gagal('Tulis uangnya untuk apa.'); o.keterangan = JENIS_KAS[j]; }
         var untuk = (j === 'pindah' ? 'Ke ' + AKUN[o.akunLawan] : j === 'titipan' ? 'Setor titipan ' + o.kategori : o.keterangan), keluar = j === 'masuk' || j === 'modal' ? -1 : 1;
@@ -480,18 +544,44 @@ var Buku = (function () {
       }
       if (!o.akun || j === 'sesuai') db.add('Kas', o);
       a.catatLog(ctx.user.nama, j === 'sesuai' ? 'cocokkan saldo' : 'catat ' + JENIS_KAS[j].toLowerCase(), { nama: o.keterangan || AKUN[o.akun], jumlah: jumlah, unit: o.unit });
-      a.naikRev(); return { id: id };
+      a.naikRev(); return { id: id, alih: j === 'biaya' || j === 'masuk' ? dialihkan(tanggal) : '' };
     };
     aksi.kasBatal = function (req) {
       var ctx = a.cekAuth(req, ['manajer']), k = cariId('Kas', (req.data || {}).id); if (!k) gagal('Catatan tidak ditemukan.');
-      if (k.status !== 'batal') { db.update('Kas', k.id, { status: 'batal', dibatalkanOleh: ctx.user.nama }); batalLaci(k.id); a.catatLog(ctx.user.nama, 'batalkan catatan kas', { nama: k.keterangan || JENIS_KAS[k.jenis], jumlah: num(k.jumlah) }); a.naikRev(); }
+      if (k.status !== 'batal') { db.update('Kas', k.id, { status: 'batal', dibatalkanOleh: ctx.user.nama, dibatalkanPada: iso(env.now()) }); batalLaci(k.id); a.catatLog(ctx.user.nama, 'batalkan catatan kas', { nama: k.keterangan || JENIS_KAS[k.jenis], jumlah: num(k.jumlah) }); a.naikRev(); }
       return { ok: true };
     };
     aksi.keluarGolongkan = function (req) {
-      var ctx = a.cekAuth(req, ['manajer']), d = req.data || {}, k = cariId('KasKeluar', d.id); if (!k || k.refId) gagal('Catatan tidak ditemukan.');
-      var p = d.jenis === 'ambil' ? { jenis: 'ambil', unit: '', kategori: '' } : { jenis: 'biaya', unit: unitSah(d.unit, true), kategori: KATEGORI.indexOf(d.kategori) >= 0 ? d.kategori : 'Lain-lain' };
+      var ctx = a.cekAuth(req, ['manajer']), d = req.data || {}, k = cariId('KasKeluar', d.id); if (!k || k.refId) gagal('Catatan tidak ditemukan.'); bolehUbahLaba(k);
+      if (k.jenis) terkunci(k); var p = d.jenis === 'ambil' ? { jenis: 'ambil', unit: '', kategori: '' } : { jenis: 'biaya', unit: unitSah(d.unit, true), kategori: KATEGORI.indexOf(d.kategori) >= 0 ? d.kategori : 'Lain-lain' };
       if (p.kategori === 'Belanja bahan' && p.unit !== 'PRINT' && p.unit !== 'BAKAR') gagal('Belanja bahan hanya untuk Printing atau Bakaran.');
       db.update('KasKeluar', k.id, p); a.catatLog(ctx.user.nama, 'golongkan uang keluar', { nama: k.untuk, jumlah: num(k.jumlah), unit: p.unit, kategori: p.kategori || 'diambil manajer' });
+      a.naikRev(); return { ok: true };
+    };
+    /* Golongan uang keluar ikut menentukan laba unit, jadi tidak diubah lagi setelah bisyaroh periodenya disimpan */
+    function bolehUbahLaba(k) {
+      var L = daftarKunci(); if (kunciTgl(L, tglLaba(L, String(k.tanggal), k.diterima))) gagal('Laba tanggal ' + k.tanggal + ' sudah dipakai untuk menghitung bisyaroh, jadi golongannya dikunci. Hapus dulu perhitungan bisyaroh itu bila memang salah dan belum dibayar.');
+    }
+    /* Satu uang tercatat dua kali: oleh kasir sebagai uang keluar, dan oleh manajer lewat nota atau catatan kas */
+    function dobel() {
+      var L = daftarKunci(), h = [], beli = db.all('Pembelian').filter(function (p) { return p.status === 'sah'; }), kas = db.all('Kas').filter(function (k) { return k.status !== 'batal' && k.jenis === 'biaya'; }), pakai = {}; db.all('KasKeluar').forEach(function (k) { if (k.refId && k.status !== 'batal') pakai[k.refId] = true; });
+      db.all('KasKeluar').forEach(function (k) {
+        if (k.refId || k.status === 'batal' || k.jenis === 'ambil' || k.cek === 'beda' || !(num(k.jumlah) > 0) || kunciTgl(L, tglLaba(L, String(k.tanggal), k.diterima))) return;
+        var j = num(k.jumlah), a1 = geser(String(k.tanggal), -10), a2 = geser(String(k.tanggal), 10), sama = function (x, n) { return !pakai[x.id] && num(x[n]) === j && String(x.tanggal) >= a1 && String(x.tanggal) <= a2; };
+        var p = beli.filter(function (x) { return sama(x, 'total'); })[0], q = p ? null : kas.filter(function (x) { return sama(x, 'jumlah'); })[0]; if (!p && !q) return;
+        pakai[(p || q).id] = true; h.push({ keluar: ringkasKeluar(k), dengan: { id: String((p || q).id), jenis: p ? 'belanja' : 'kas', nama: String(p ? p.toko || 'Belanja' : q.keterangan), tanggal: String((p || q).tanggal) } });
+      });
+      return h;
+    }
+    aksi.keluarCocokkan = function (req) {
+      var ctx = a.cekAuth(req, ['manajer']), d = req.data || {}, k = cariId('KasKeluar', d.id); if (!k || k.status === 'batal') gagal('Catatan tidak ditemukan.');
+      if (d.beda) { db.update('KasKeluar', k.id, { cek: 'beda' }); return { ok: true }; }
+      if (k.refId) return { ok: true };
+      var t = d.jenis === 'kas' ? 'Kas' : 'Pembelian', x = cariId(t, d.dengan), akun = 'LACI_' + k.tempat; if (!x || x.status === 'batal' || num(t === 'Kas' ? x.jumlah : x.total) !== num(k.jumlah)) gagal('Catatannya sudah berubah. Muat ulang halaman ini.');
+      bolehUbahLaba(k);
+      batalLaci(x.id); // uang yang tadinya tercatat keluar dari tempat lain dikembalikan: yang benar dari laci ini
+      if (t === 'Kas') db.update('Kas', x.id, { akun: akun, tanggal: String(k.tanggal), waktu: iso(k.waktu) }); else db.update('Pembelian', x.id, { lunasAkun: akun, lunasPada: iso(k.waktu) });
+      db.update('KasKeluar', k.id, { refId: String(x.id) }); a.catatLog(ctx.user.nama, 'satukan catatan ganda', { nama: k.untuk, jumlah: num(k.jumlah), dengan: t === 'Kas' ? x.keterangan : x.toko });
       a.naikRev(); return { ok: true };
     };
     /* Siapa berutang ke siapa antarunit, sudah saling dikurangkan */
@@ -516,11 +606,11 @@ var Buku = (function () {
     /* ---------- SEMUA PERPINDAHAN UANG ----------
      * [{ w, tgl, akun, j (+/-), k: kelompok, nama, unit }] untuk tanggal dari..sampai */
     function gerak(dari, sampai) {
-      var h = [], dalam = function (t) { return t >= dari && t <= sampai; }, tambah = function (w, tgl, akun, j, k, nama, unit) { if (akun && j && dalam(tgl)) h.push({ w: w, tgl: tgl, akun: akun, j: j, k: k, nama: nama, unit: unit || '' }); };
+      var h = [], dalam = function (t) { return t >= dari && t <= sampai; }, tambah = function (w, tgl, akun, j, k, nama, unit, nota) { if (akun && j && dalam(tgl)) h.push({ w: w, tgl: tgl, akun: akun, j: j, k: k, nama: nama, unit: unit || '', nota: !!nota }); };
       var masuk = function (w) { return !!w && dalam(tglKey(w)); }, ubah = {};
       db.all('BayarBon').concat(db.all('Retur')).forEach(function (x) { if (masuk(x.waktu)) ubah[x.transaksiId] = true; });
       a.notaSejak(awalTgl(dari), function (t) { return t.status !== 'proses' && (masuk(t.waktu) || masuk(t.lunasPada) || masuk(t.dibatalkanPada) || ubah[t.id]); }).forEach(function (n) {
-        K.uangNota(n).forEach(function (x) { tambah(iso(x.w), tglKey(x.w), x.m === 'QRIS' ? 'BRI' : 'LACI_' + n.tempat, x.j, 'operasi', x.t === 'jual' ? (x.m === 'QRIS' ? 'Penjualan QRIS' : 'Penjualan tunai ' + K.UNIT_JAGA[n.tempat]) : x.t === 'bon' ? 'Bon dibayar pembeli' : 'Uang dikembalikan ke pembeli'); });
+        K.uangNota(n).forEach(function (x) { tambah(iso(x.w), tglKey(x.w), x.m === 'QRIS' ? 'BRI' : 'LACI_' + n.tempat, x.j, 'operasi', x.t === 'jual' ? (x.m === 'QRIS' ? 'Penjualan QRIS' : 'Penjualan tunai ' + K.UNIT_JAGA[n.tempat]) : x.t === 'bon' ? 'Bon dibayar pembeli' : 'Uang dikembalikan ke pembeli', '', true); });
       });
       var nilai = {}; db.all('PembelianItem').forEach(function (i) { var o = nilai[i.pembelianId] = nilai[i.pembelianId] || {}, k = (i.jenis === 'alat' ? 'investasi|Beli alat' : i.jenis === 'biaya' ? 'operasi|Biaya ' + i.kategori : 'operasi|Belanja ' + (UNIT[i.unit] || 'bersama')) + '|' + i.unit; o[k] = (o[k] || 0) + num(i.nilai); });
       db.all('Pembelian').forEach(function (p) { if (p.status !== 'sah' || !p.lunasPada) return; Object.keys(nilai[p.id] || {}).forEach(function (k) { var x = k.split('|'); tambah(iso(p.lunasPada), tglKey(p.lunasPada), p.lunasAkun, -nilai[p.id][k], x[0], x[1], x[2]); }); });
@@ -533,10 +623,10 @@ var Buku = (function () {
         else if (k.jenis === 'biaya') tambah(k.waktu, k.tanggal, k.akun, -k.jumlah, 'operasi', k.kategori === 'Belanja bahan' ? 'Belanja ' + UNIT[k.unit] : 'Biaya ' + k.kategori, k.unit);
       });
       db.all('BisyarohRincian').forEach(function (r) { if (r.status === 'dibayar' && masuk(r.dibayarPada)) tambah(iso(r.dibayarPada), tglKey(r.dibayarPada), r.metode === 'BRI' ? 'BRI' : 'TUNAI', -num(r.nominal), 'operasi', 'Bisyaroh'); });
-      db.all('KasHarian').forEach(function (k) {
-        if (k.status !== 'tutup') return; var w = iso(k.ditutupPada || k.tanggal + 'T22:00:00+07:00'), t = String(k.tanggal);
-        if (num(k.setorBri)) { tambah(w, t, 'LACI_' + k.tempat, -num(k.setorBri), 'pindah', 'Setor laci ke BRI'); tambah(w, t, 'BRI', num(k.setorBri), 'pindah', 'Setor laci ke BRI'); }
-        tambah(w, t, 'LACI_' + k.tempat, num(k.selisih), 'selisih', 'Selisih uang laci');
+      a.hariKas(dari, sampai).hari.forEach(function (x) {
+        var k = x.kas; if (!k || k.status !== 'tutup') return; var w = k.ditutupPada || k.tanggal + 'T22:00:00+07:00', t = k.tanggal, ke = k.setorKe;
+        if (k.setorBri) { var nm = ke === 'TUNAI' ? 'Laci diserahkan ke manajer' : 'Setor laci ke BRI'; tambah(w, t, 'LACI_' + k.tempat, -k.setorBri, 'pindah', nm); tambah(w, t, ke, k.setorBri, 'pindah', nm); }
+        tambah(w, t, 'LACI_' + k.tempat, k.selisih, 'selisih', 'Selisih uang laci');
       });
       return h;
     }
@@ -545,7 +635,7 @@ var Buku = (function () {
     /* Saldo tiap akun pada akhir tanggal yang diminta. null = belum pernah dicocokkan. */
     function saldoAkun(tgls, dari, sampai) {
       var awal = dari || tgls[0], akhir = sampai || tgls[tgls.length - 1], jk = { TUNAI: jangkar('TUNAI'), BRI: jangkar('BRI') }, kas = { MP: [], BK: [] };
-      db.all('KasHarian').forEach(function (k) { if (kas[k.tempat]) kas[k.tempat].push({ tgl: String(k.tanggal), tutup: k.status === 'tutup', saldo: k.status === 'tutup' ? num(k.sisaKas) : num(k.modalAwal) }); });
+      db.all('KasHarian').forEach(function (k) { if (kas[k.tempat]) kas[k.tempat].push({ tgl: String(k.tanggal), tutup: k.status === 'tutup', w: k.ditutupPada ? iso(k.ditutupPada) : '', saldo: k.status === 'tutup' ? num(k.sisaKas) : num(k.modalAwal) }); });
       Object.keys(kas).forEach(function (t) { kas[t].sort(function (x, y) { return x.tgl < y.tgl ? -1 : 1; }); });
       var terakhir = function (d, t) { return d.filter(function (x) { return x.tgl <= t; }).pop(); };
       tgls.forEach(function (t) {
@@ -560,7 +650,7 @@ var Buku = (function () {
             var j = terakhir(jk[x], t), p = jk[x][0];
             s[x] = j ? j.saldo + jml(g, function (y) { return y.akun === x && y.w > j.w && y.tgl <= t ? y.j : 0; }) : p ? p.saldo - jml(g, function (y) { return y.akun === x && y.tgl > t && y.w <= p.w ? y.j : 0; }) : null;
           });
-          ['MP', 'BK'].forEach(function (x) { var j = terakhir(kas[x], t), ak = 'LACI_' + x; s[ak] = j ? j.saldo + jml(g, function (y) { return y.akun === ak && y.tgl <= t && (j.tutup ? y.tgl > j.tgl : y.tgl >= j.tgl) ? y.j : 0; }) : 0; });
+          ['MP', 'BK'].forEach(function (x) { var j = terakhir(kas[x], t), ak = 'LACI_' + x; s[ak] = j ? j.saldo + jml(g, function (y) { return y.akun === ak && y.tgl <= t && (j.tutup ? y.tgl > j.tgl || (y.tgl === j.tgl && y.nota && y.w > j.w) : y.tgl >= j.tgl) ? y.j : 0; }) : 0; });
           return s;
         })
       };
@@ -568,48 +658,85 @@ var Buku = (function () {
     aksi.kasData = function (req) {
       a.cekAuth(req, BACA); var r = rentangSah(req.data || {}), semua = db.all('Kas').map(barisKasBuku).concat(keluarKasir());
       return {
-        saldo: saldoAkun([hariIni()]).saldo[0], pinjaman: pinjaman(), belumGolong: semua.filter(function (k) { return k.sumber === 'KasKeluar' && !k.golong && k.status !== 'batal'; }),
+        saldo: saldoAkun([hariIni()]).saldo[0], pinjaman: pinjaman(), belumGolong: belumGolong(semua), dobel: dobel(),
         catatan: semua.filter(function (k) { return k.tanggal >= r[0] && k.tanggal <= r[1]; }).sort(function (x, y) { return x.waktu < y.waktu ? 1 : -1; }),
         utang: jml(db.all('Pembelian'), function (p) { return p.status === 'sah' && !p.lunasPada ? p.total : 0; })
       };
     };
 
     /* ---------- LABA-RUGI ---------- */
-    function labaRugi(dari, sampai, nota) {
-      var unit = {}, barang = {}, tanpaModal = {}, taksir = 0, perHari = {}, h;
+    /* Semua baris penjualan yang masuk laba dari..sampai: [{ tgl, n, i, q, nilai, koreksi }] */
+    function barisJual(dari, sampai, L) {
+      var mulai = dari, terkait = L.filter(function (k) { return tglKey(k.dibuat) <= sampai && geser(k.akhir, 70) >= dari; }), h = []; terkait.forEach(function (k) { if (k.awal < mulai) mulai = k.awal; });
+      var x = awalTgl(mulai), y = awalTgl(geser(sampai, 1)), x0 = awalTgl(dari), retur = {};
+      if (mulai < dari) db.all('Retur').forEach(function (r) { var w = new Date(r.waktu).getTime(); if (w >= x0 && w < y) retur[r.transaksiId] = true; });
+      var kena = function (t) { var w = new Date(t.waktu).getTime(), d = t.diterima ? new Date(t.diterima).getTime() : 0, b = t.dibatalkanPada ? new Date(t.dibatalkanPada).getTime() : 0; if (w < x || w >= y) return false; return w >= x0 || d >= x0 || b >= x0 || !!retur[t.id] || (terkait.length > 0 && !!kunciTgl(terkait, tglKey(t.waktu)) && Math.max(d, b) > new Date(kunciTgl(terkait, tglKey(t.waktu)).dibuat).getTime()); };
+      a.notaSejak(x, function (t) { return t.status !== 'proses' && kena(t); }, true).forEach(function (n) {
+        var t0 = tglKey(n.waktu), j = jejakLaba(L, t0, n.diterima, n.status === 'batal', n.dibatalkanPada); if (!j.length) return;
+        var t = j[0][0], k = kunciTgl(L, t), lambat = function (r) { return !!k && r.waktu > k.dibuat; }, taruh = function (tgl, i, no, q, nilai, kor) { if (tgl >= dari && tgl <= sampai && (q || nilai)) h.push({ tgl: tgl, n: n, i: i, no: no, q: q, nilai: nilai, koreksi: kor, beku: !!(k && k.beku) }); };
+        n.items.forEach(function (i, no) {
+          var r = n.retur.filter(function (x) { return x.no === no; }), awal = r.filter(function (x) { return !lambat(x); }), q = i.jumlah - jml(awal, function (x) { return x.jumlah; }), v = i.subtotal - jml(awal, function (x) { return x.nilai; });
+          taruh(t, i, no, q, v, t !== t0);
+          r.filter(lambat).forEach(function (x) { q -= x.jumlah; v -= x.nilai; taruh(tglLaba(L, t, x.waktu), i, no, -x.jumlah, -x.nilai, true); });
+          if (j[1]) taruh(j[1][0], i, no, -q, -v, true);
+        });
+      });
+      return h;
+    }
+    /* Selisih uang laci per hari kas yang sudah ditutup, dihitung dari nota terbaru */
+    function selisihLaci(dari, sampai, L) {
+      var mulai = dari, h = []; L.forEach(function (k) { if (tglKey(k.dibuat) <= sampai && geser(k.akhir, 70) >= dari && k.awal < mulai) mulai = k.awal; });
+      var d = a.hariKas(mulai, sampai);
+      d.hari.forEach(function (x) {
+        var c = x.kas; if (!c || c.status !== 'tutup') return; var k = kunciTgl(L, x.tanggal), s = c.selisih, susul = '', berubah = c.selisih !== c.selisihCatat;
+        if (k) { /* nota yang baru sampai setelah periodenya dikunci: selisihnya dibetulkan bersama notanya */
+          d.nota.forEach(function (n) { if (n.tempat === x.tempat && tglKey(n.waktu) === x.tanggal && n.diterima > k.dibuat && n.diterima > susul) susul = n.diterima; });
+          if (susul) s = K.selisihKas(c, K.hitungKas(d.nota.filter(function (n) { return !(n.diterima > k.dibuat); }), x.tempat, x.tanggal, d.keluar, c.ditutupPada));
+        }
+        var pasang = function (t, v) { if (t >= dari && t <= sampai) h.push({ tgl: t, tempat: x.tempat, hari: x.tanggal, v: v, berubah: berubah }); };
+        pasang(x.tanggal, s); if (susul) pasang(tglLaba(L, x.tanggal, susul), c.selisih - s);
+      });
+      return h;
+    }
+    function labaRugi(dari, sampai) {
+      var unit = {}, barang = {}, tanpaModal = {}, taksir = 0, perHari = {}, h, L = daftarKunci(), koreksi = 0, notaKoreksi = {};
       Object.keys(UNIT).forEach(function (u) { unit[u] = { omzet: 0, diskon: 0, hpp: 0, susut: 0, lain: 0, biaya: 0, rincian: {}, laba: 0 }; });
       db.all('Barang').forEach(function (b) { barang[b.id] = b; });
-      nota = nota || notaPeriode(dari, sampai);
-      nota.forEach(function (n) {
-        var t = tglKey(n.waktu);
-        n.items.forEach(function (i, no) {
-          var u = unit[i.unit]; if (!u) return;
-          var q = i.jumlah - K.sudahRetur(n, no), nilai = i.subtotal - jml(n.retur, function (r) { return r.no === no ? r.nilai : 0; }), b = barang[i.refId], m = i.modal;
-          u.omzet += nilai; u.diskon += i.diskon * (i.jumlah ? q / i.jumlah : 0);
-          if ((i.unit === 'MART' || i.unit === 'MERCH') && q > 0) {
-            if (m === null && b) { m = bool(b.titipan) ? num(b.hargaSetor) : b.hargaBeli === '' || b.hargaBeli === undefined ? null : num(b.hargaBeli); }
-            if (m === null) { tanpaModal[i.nama] = true; taksir += nilai; } else u.hpp += m * q;
-          }
-          var p = perHari[t] = perHari[t] || {}; p[i.unit] = (p[i.unit] || 0) + nilai;
-        });
+      barisJual(dari, sampai, L).forEach(function (x) {
+        var i = x.i, u = unit[i.unit]; if (!u) return;
+        var b = barang[i.refId], m = i.modal, hpp = 0;
+        u.omzet += x.nilai; u.diskon += i.diskon * (i.jumlah ? x.q / i.jumlah : 0);
+        if ((i.unit === 'MART' || i.unit === 'MERCH') && x.q) {
+          if (m === null && b && !x.beku) { m = bool(b.titipan) ? num(b.hargaSetor) : b.hargaBeli === '' || b.hargaBeli === undefined ? null : num(b.hargaBeli); }
+          if (m === null) { tanpaModal[i.nama] = true; taksir += x.nilai; } else hpp = m * x.q;
+          u.hpp += hpp;
+        }
+        if (x.koreksi) { koreksi += x.nilai - hpp; notaKoreksi[x.n.id] = true; }
+        var p = perHari[x.tgl] = perHari[x.tgl] || {}; p[i.unit] = (p[i.unit] || 0) + x.nilai;
       });
       var bersama = {}, catat = function (u, kat, j) {
         if (u === 'BERSAMA' || !unit[u]) { bersama[kat] = (bersama[kat] || 0) + j; return; }
         if (kat === 'Belanja bahan') unit[u].hpp += j; else { unit[u].biaya += j; unit[u].rincian[kat] = (unit[u].rincian[kat] || 0) + j; }
       };
-      var dalam = function (t) { return t >= dari && t <= sampai; }, batal = {}, belum = 0, lainBersama = 0;
-      db.all('Pembelian').forEach(function (p) { if (p.status !== 'sah') batal[p.id] = true; });
-      db.all('PembelianItem').forEach(function (i) { if (batal[i.pembelianId] || !dalam(String(i.tanggal))) return; if (i.jenis === 'bahan') catat(i.unit, 'Belanja bahan', num(i.nilai)); else if (i.jenis === 'biaya') catat(i.unit, i.kategori, num(i.nilai)); });
+      var dalam = function (t) { return t >= dari && t <= sampai; }, jejakBeli = {}, belum = 0, lainBersama = 0;
+      db.all('Pembelian').forEach(function (p) { if (p.status !== 'proses') jejakBeli[p.id] = { t: String(p.tanggal), j: jejakLaba(L, String(p.tanggal), p.dibuat, p.status !== 'sah', p.dibatalkanPada) }; });
+      db.all('PembelianItem').forEach(function (i) {
+        var p = jejakBeli[i.pembelianId]; if (!p || (i.jenis !== 'bahan' && i.jenis !== 'biaya')) return;
+        p.j.forEach(function (x) { if (!dalam(x[0])) return; var v = x[1] * num(i.nilai); catat(i.unit, i.jenis === 'bahan' ? 'Belanja bahan' : i.kategori, v); if (x[0] !== p.t && i.unit !== 'BERSAMA') koreksi -= v; });
+      });
       db.all('Kas').map(barisKasBuku).concat(keluarKasir()).forEach(function (k) {
-        if (k.status === 'batal' || !dalam(k.tanggal)) return;
-        if (k.jenis === 'biaya') { catat(k.unit, k.kategori, k.jumlah); if (k.sumber === 'KasKeluar' && !k.golong) belum++; }
-        else if (k.jenis === 'masuk') { if (unit[k.unit]) unit[k.unit].lain += k.jumlah; else lainBersama += k.jumlah; }
+        if (k.jenis !== 'biaya' && k.jenis !== 'masuk') return;
+        jejakLaba(L, k.tanggal, k.dibuat, k.status === 'batal', k.batalPada).forEach(function (x) {
+          if (!dalam(x[0])) return; var v = x[1] * k.jumlah;
+          if (k.jenis === 'biaya') { catat(k.unit, k.kategori, v); if (k.sumber === 'KasKeluar' && !k.golong && k.status !== 'batal') belum++; if (x[0] !== k.tanggal && unit[k.unit]) koreksi -= v; }
+          else if (unit[k.unit]) { unit[k.unit].lain += v; if (x[0] !== k.tanggal) koreksi += v; } else lainBersama += v;
+        });
       });
       /* Barang rusak, hilang, dipakai sendiri, dan selisih hitung fisik. Hitungan pertama bukan kerugian. */
       var lama = awalTgl(dari) < a.batasArsip() + 86400000, lihat = {};
       db.all('MutasiStok').concat(lama ? db.all('ArsipMutasiStok') : []).forEach(function (m) {
         if (lihat[m.id] || ['rusak', 'hilang', 'pakai', 'opname'].indexOf(m.jenis) < 0 || m.catatan === 'hitungan pertama' || !dalam(tglKey(m.waktu))) return; lihat[m.id] = true;
-        var b = barang[m.barangId]; if (!b || b.jenis === 'bahan' || bool(b.titipan) || !unit[b.unit]) return; unit[b.unit].susut -= num(m.jumlah) * num(b.hargaBeli);
+        var b = barang[m.barangId]; if (!b || b.jenis === 'bahan' || bool(b.titipan) || !unit[b.unit]) return; unit[b.unit].susut -= num(m.jumlah) * modalMutasi(m, b);
       });
       h = { dari: dari, sampai: sampai, unit: unit, omzet: 0, hpp: 0, susut: 0, labaUnit: 0, biayaBersama: 0, bersama: bersama, lainBersama: lainBersama, selisihLaci: 0, perHari: perHari, peringatan: [] };
       Object.keys(unit).forEach(function (u) {
@@ -617,13 +744,37 @@ var Buku = (function () {
         x.kotor = x.omzet - x.hpp - x.susut; x.laba = x.kotor + x.lain - x.biaya; h.omzet += x.omzet; h.hpp += x.hpp; h.susut += x.susut; h.labaUnit += x.laba;
       });
       Object.keys(bersama).forEach(function (k) { h.biayaBersama += bersama[k]; });
-      db.all('KasHarian').forEach(function (k) { if (k.status === 'tutup' && dalam(String(k.tanggal))) h.selisihLaci += num(k.selisih); });
+      var kasBerubah = {}; selisihLaci(dari, sampai, L).forEach(function (x) { h.selisihLaci += x.v; if (x.berubah && x.hari >= dari) kasBerubah[x.tempat + ' ' + x.hari] = true; });
       h.bersih = h.labaUnit - h.biayaBersama + lainBersama + h.selisihLaci;
       var tm = Object.keys(tanpaModal);
       if (tm.length) h.peringatan.push(tm.length + ' barang terjual belum punya harga beli, jadi labanya ' + rp(taksir) + ' terlalu besar: ' + tm.slice(0, 4).join(', ') + (tm.length > 4 ? ', dan lainnya' : '') + '.');
       if (belum) h.peringatan.push(belum + ' uang keluar dari laci belum digolongkan, sementara dihitung sebagai biaya unit kasirnya.');
+      var kb = Object.keys(kasBerubah);
+      if (kb.length) h.peringatan.push(kb.length + ' hari kas punya nota atau uang keluar yang menyusul setelah ditutup. Selisih lacinya sudah dihitung ulang, lihat di Riwayat kas.');
+      h.koreksi = Math.round(koreksi); var nk = Object.keys(notaKoreksi).length;
+      if (h.koreksi) h.peringatan.push('Termasuk ' + (h.koreksi < 0 ? 'pengurangan ' : 'tambahan ') + rp(Math.abs(h.koreksi)) + ' dari periode yang bisyarohnya sudah disimpan' + (nk ? ' (' + nk + ' nota)' : '') + '.');
       h.tanpaModal = tm.length; h.belumGolong = belum;
+      /* Bisyaroh yang periodenya termasuk dalam laporan ini */
+      var bis = L.filter(function (k) { return k.awal >= dari && k.akhir <= sampai; }), ada = {}; bis.forEach(function (k) { ada[k.id] = true; });
+      h.bisyaroh = jml(db.all('BisyarohRincian'), function (r) { return ada[r.bisyarohId] ? r.nominal : 0; }); h.adaBisyaroh = bis.length; h.akhir = h.bersih - h.bisyaroh;
       return h;
+    }
+    function modalMutasi(m, b) { return num(m.modal === '' || m.modal === undefined || m.modal === null ? b.hargaBeli : m.modal); }
+    /* Dipanggil saat bisyaroh disimpan: harga modal barang yang tadinya kosong dikunci memakai harga sekarang, supaya laba periode itu tidak berubah */
+    function bekukan(dari, sampai) {
+      var x = awalTgl(dari), y = awalTgl(geser(sampai, 1)), barang = {}; db.all('Barang').forEach(function (b) { barang[b.id] = b; });
+      ['TransaksiItem'].concat(x < a.batasArsip() + 86400000 ? ['ArsipTransaksiItem'] : []).forEach(function (t) {
+        a.ubahBanyak(t, db.all(t).filter(function (i) { var w = new Date(i.waktu).getTime(), b = barang[i.refId]; return i.jenis === 'barang' && (i.modal === '' || i.modal === null || i.modal === undefined) && w >= x && w < y && b && (bool(b.titipan) || (b.hargaBeli !== '' && b.hargaBeli !== undefined)); })
+          .map(function (i) { var b = barang[i.refId]; return { id: i.id, ubah: { modal: bool(b.titipan) ? num(b.hargaSetor) : num(b.hargaBeli) } }; }));
+      });
+    }
+    /* Pos operasional dan saving dari semua bisyaroh yang tersimpan, dikurangi pemakaiannya */
+    function posDana() {
+      var b = db.all('Bisyaroh'), L = daftarKunci(); if (!b.length) return null; var awal = L.map(function (k) { return k.awal; }).sort()[0], o = { terkumpul: jml(b, function (x) { return x.posOperasional; }), terpakai: 0 }, s = { terkumpul: jml(b, function (x) { return x.posSaving; }), terpakai: 0 }, sah = {};
+      db.all('Pembelian').forEach(function (p) { if (p.status === 'sah' && String(p.tanggal) >= awal) sah[p.id] = true; });
+      db.all('PembelianItem').forEach(function (i) { if (sah[i.pembelianId] && i.unit === 'BERSAMA') o.terpakai += num(i.nilai); });
+      db.all('Kas').map(barisKasBuku).concat(keluarKasir()).forEach(function (k) { if (k.status === 'batal' || k.jenis !== 'biaya' || k.unit !== 'BERSAMA' || k.tanggal < awal) return; (k.pos === 'SAVING' ? s : o).terpakai += k.jumlah; });
+      o.sisa = o.terkumpul - o.terpakai; s.sisa = s.terkumpul - s.terpakai; return { sejak: awal, operasional: o, saving: s };
     }
     function notaPeriode(dari, sampai) { var x = awalTgl(dari), y = awalTgl(geser(sampai, 1)); return a.notaSejak(x, function (t) { var w = new Date(t.waktu).getTime(); return t.status !== 'batal' && t.status !== 'proses' && w >= x && w < y; }, true); }
 
@@ -631,7 +782,7 @@ var Buku = (function () {
     aksi.laporan = function (req) {
       a.cekAuth(req, BACA); var r = rentangSah(req.data || {}), dari = r[0], sampai = r[1];
       if (new Date(sampai) - new Date(dari) > 400 * 86400000) gagal('Periode paling panjang satu tahun.');
-      var nota = notaPeriode(dari, sampai), lr = labaRugi(dari, sampai, nota), laris = {}, kasir = {}, metode = { Tunai: 0, QRIS: 0, Belum: 0 }, bon = 0;
+      var nota = notaPeriode(dari, sampai), lr = labaRugi(dari, sampai), laris = {}, kasir = {}, metode = { Tunai: 0, QRIS: 0, Belum: 0 }, bon = 0;
       nota.forEach(function (n) {
         var v = K.nilaiBersih(n), k = kasir[n.kasirId] = kasir[n.kasirId] || { nama: n.kasirNama, nota: 0, nilai: 0 }; k.nota++; k.nilai += v; metode[n.metode] += v; bon += K.sisaBon(n);
         n.items.forEach(function (i, no) { var q = i.jumlah - K.sudahRetur(n, no), id = i.jenis === 'lain' ? 'x' + i.nama : i.jenis + i.refId, o = laris[id] = laris[id] || { nama: i.nama, unit: i.unit, jumlah: 0, nilai: 0 }; o.jumlah += q; o.nilai += i.subtotal - jml(n.retur, function (x) { return x.no === no ? x.nilai : 0; }); });
@@ -643,10 +794,28 @@ var Buku = (function () {
       });
       var akun = Object.keys(AKUN).map(function (x) { var aw = s.saldo[0][x], ak = s.saldo[1][x]; return { akun: x, awal: aw, akhir: ak, gerak: bersih[x] || 0, sesuai: aw === null || ak === null ? 0 : ak - aw - (bersih[x] || 0) }; });
       return {
-        usaha: a.pengaturan().namaUsaha, dibuat: iso(env.now()), dari: dari, sampai: sampai, laba: lr,
+        usaha: a.pengaturan().namaUsaha, dibuat: iso(env.now()), dari: dari, sampai: sampai, laba: lr, pos: posDana(),
         jual: { nota: nota.length, metode: metode, bon: bon, kasir: Object.keys(kasir).map(function (k) { return kasir[k]; }).sort(function (x, y) { return y.nilai - x.nilai; }), laris: Object.keys(laris).map(function (k) { return laris[k]; }).filter(function (x) { return x.jumlah > 0; }).sort(function (x, y) { return y.nilai - x.nilai; }).slice(0, 60) },
         arus: { baris: Object.keys(arus).map(function (k) { var x = k.split('|'); return { kelompok: x[0], nama: x[1], jumlah: arus[k] }; }).filter(function (x) { return x.jumlah; }).sort(function (x, y) { return y.jumlah - x.jumlah; }), masuk: masuk, keluar: keluar, akun: akun }
       };
+    };
+    aksi.laporanStok = function (req) {
+      a.cekAuth(req, BACA); var r = rentangSah(req.data || {}), set = a.pengaturan(), nilai = {}, tipis = [], rusak = {}, jumlah = {}, barang = {}, tanpaStok = 0, tanpaHarga = 0, semua = [];
+      db.all('Barang').forEach(function (b) {
+        barang[b.id] = b; if (!bool(b.aktif) || b.jenis === 'bahan') return;
+        var q = a.stokDari(b), min = b.stokMin === '' || b.stokMin === undefined || b.stokMin === null ? num(set.stokMinBawaan) : num(b.stokMin), t = bool(b.titipan), ada = b.hargaBeli !== '' && b.hargaBeli !== undefined;
+        if (q === null) tanpaStok++; else { if (q <= min) tipis.push({ nama: b.nama, unit: b.unit, kategori: String(b.kategori || ''), stok: q, min: min }); if (!t && q > 0 && !ada) tanpaHarga++; }
+        var v = q > 0 && !t && ada ? q * num(b.hargaBeli) : 0, g = nilai[b.unit + '|' + (b.kategori || 'Tanpa kategori')] = nilai[b.unit + '|' + (b.kategori || 'Tanpa kategori')] || { unit: b.unit, kategori: b.kategori || 'Tanpa kategori', barang: 0, pcs: 0, nilai: 0 };
+        g.barang++; g.pcs += Math.max(0, q || 0); g.nilai += v;
+        semua.push({ kode: String(b.kode), nama: String(b.nama), unit: b.unit, kategori: String(b.kategori || ''), stok: q, min: min, hargaBeli: t || !ada ? null : num(b.hargaBeli), hargaJual: num(b.hargaJual), nilai: Math.round(v), titipan: t });
+      });
+      var lama = awalTgl(r[0]) < a.batasArsip() + 86400000, lihat = {};
+      db.all('MutasiStok').concat(lama ? db.all('ArsipMutasiStok') : []).forEach(function (m) {
+        var t = tglKey(m.waktu), b = barang[m.barangId]; if (lihat[m.id] || ['rusak', 'hilang', 'pakai', 'opname'].indexOf(m.jenis) < 0 || m.catatan === 'hitungan pertama' || t < r[0] || t > r[1] || !b || b.jenis === 'bahan' || bool(b.titipan) || !num(m.jumlah)) return; lihat[m.id] = true;
+        var v = -num(m.jumlah) * modalMutasi(m, b), o = rusak[m.jenis + m.barangId] = rusak[m.jenis + m.barangId] || { jenis: m.jenis, nama: b.nama, unit: b.unit, jumlah: 0, nilai: 0 }; o.jumlah -= num(m.jumlah); o.nilai += v; jumlah[m.jenis] = (jumlah[m.jenis] || 0) + v;
+      });
+      var urut = function (o, k) { return Object.keys(o).map(function (x) { return o[x]; }).sort(function (x, y) { return y[k] - x[k]; }); };
+      return { nilai: urut(nilai, 'nilai'), total: Math.round(jml(semua, function (x) { return x.nilai; })), tipis: tipis.sort(function (x, y) { return x.stok - y.stok; }), rugi: urut(rusak, 'nilai'), rugiJenis: jumlah, tanpaStok: tanpaStok, tanpaHarga: tanpaHarga, barang: semua.sort(function (x, y) { return x.nama.localeCompare(y.nama); }) };
     };
     function neracaKini() {
       var s = saldoAkun([hariIni()]).saldo[0], stok = 0, tanpaStok = 0, tanpaHarga = 0, alat = 0, utang = 0, batal = {};
@@ -670,18 +839,18 @@ var Buku = (function () {
     /* ---------- RINGKASAN BERANDA ---------- */
     aksi.ringkasan = function (req) {
       a.cekAuth(req, BACA); var t = hariIni(), k = 'ringkas:' + K.VERSI + '|' + t + '|' + (env.prop('REV') || 0), lama = env.ingat && env.ingat(k); if (lama) return JSON.parse(lama);
-      var awalBulan = t.slice(0, 8) + '01', mulai = geser(t, -13), dari = mulai < awalBulan ? mulai : awalBulan, nota = notaPeriode(dari, t), bulan = labaRugi(awalBulan, t, nota.filter(function (n) { return tglKey(n.waktu) >= awalBulan; })), hari = labaRugi(t, t, nota.filter(function (n) { return tglKey(n.waktu) === t; })), per = {}, deret = [];
+      var awalBulan = t.slice(0, 8) + '01', mulai = geser(t, -13), dari = mulai < awalBulan ? mulai : awalBulan, nota = notaPeriode(dari, t), bulan = labaRugi(awalBulan, t), hari = labaRugi(t, t), per = {}, deret = [];
       nota.forEach(function (n) { var x = tglKey(n.waktu), p = per[x] = per[x] || {}; n.items.forEach(function (i, no) { p[i.unit] = (p[i.unit] || 0) + i.subtotal - jml(n.retur, function (r) { return r.no === no ? r.nilai : 0; }); }); });
       for (var i = 13; i >= 0; i--) { var g = geser(t, -i); deret.push({ tgl: g, unit: per[g] || {}, total: jml(Object.keys(per[g] || {}), function (u) { return per[g][u]; }) }); }
       var ringkas = function (x) { var u = {}; Object.keys(x.unit).forEach(function (y) { u[y] = { omzet: x.unit[y].omzet, laba: x.unit[y].laba }; }); return { omzet: x.omzet, laba: x.labaUnit, bersih: x.bersih, unit: u }; };
-      var h = { tanggal: t, hari: ringkas(hari), bulan: ringkas(bulan), deret: deret, belumGolong: keluarKasir().filter(function (x) { return !x.golong && x.status !== 'batal'; }).length, tanpaModal: bulan.tanpaModal, utang: jml(db.all('Pembelian'), function (p) { return p.status === 'sah' && !p.lunasPada ? p.total : 0; }) };
+      var h = { tanggal: t, hari: ringkas(hari), bulan: ringkas(bulan), deret: deret, belumGolong: belumGolong(keluarKasir()).length, dobel: dobel().length, tanpaModal: bulan.tanpaModal, utang: jml(db.all('Pembelian'), function (p) { return p.status === 'sah' && !p.lunasPada ? p.total : 0; }) };
       if (env.simpanIngat) env.simpanIngat(k, JSON.stringify(h)); return h;
     };
-    return { aksi: aksi, simpanNeraca: simpanNeraca };
+    return { aksi: aksi, simpanNeraca: simpanNeraca, bekukan: bekukan };
   }
 
   return {
-    UNIT: UNIT, AKUN: AKUN, LACI: LACI, KATEGORI: KATEGORI, JENIS_ITEM: JENIS_ITEM, JENIS_KAS: JENIS_KAS, TABEL_BUKU: TABEL_BUKU, MODEL_AI: MODEL_AI, kunci: kunci, mirip: mirip, cariMirip: cariMirip, usulHargaJual: usulHargaJual, hitungBelanja: hitungBelanja,
+    UNIT: UNIT, AKUN: AKUN, LACI: LACI, KATEGORI: KATEGORI, JENIS_ITEM: JENIS_ITEM, JENIS_KAS: JENIS_KAS, TABEL_BUKU: TABEL_BUKU, MODEL_AI: MODEL_AI, kunci: kunci, mirip: mirip, cariMirip: cariMirip, usulHargaJual: usulHargaJual, hargaRata: hargaRata, hitungBelanja: hitungBelanja,
     bacaAngka: bacaAngka, bacaCatatan: bacaCatatan, permintaanAi: permintaanAi, jsonDari: jsonDari, rapikanNota: rapikanNota, teksRingkasan: teksRingkasan, rp: rp, pasang: pasang
   };
 })();

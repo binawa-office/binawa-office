@@ -163,7 +163,7 @@
     });
   }
   /* Laporan membaca banyak data dan AI perlu waktu, jadi ditunggu lebih lama */
-  var LAMA = { bacaNota: 170000, aiKunci: 90000, laporan: 90000, neraca: 90000, ringkasan: 90000, kasData: 90000, titipanDaftar: 90000, belanjaSimpan: 120000, belanjaBatal: 60000 };
+  var LAMA = { bacaNota: 170000, aiKunci: 90000, laporan: 90000, neraca: 90000, ringkasan: 90000, kasData: 90000, titipanDaftar: 90000, belanjaSimpan: 120000, belanjaBatal: 60000, laporanStok: 90000, cadangan: 170000, bisyarohSimpan: 90000 };
   function kirimApi(action, data, token, rid) {
     if (DEMO) {
       return tidur(220).then(function () {
@@ -405,7 +405,7 @@
       clearTimeout(tunda);
       if (nomor !== nomorRender || !o) return;
       if (versiBaru && amanMuatUlang()) { location.reload(); return; }
-      $app.innerHTML = kerangka(o);
+      $app.innerHTML = kerangka(o); $app.classList.toggle('lebar', !!o.lebar);
       if (o.setelah) o.setelah();
       document.querySelectorAll('.chips:not(.lipat) .chip.aktif').forEach(function (c) { var w = c.parentNode, k = c.offsetLeft - w.offsetLeft; if (k + c.offsetWidth > w.clientWidth) w.scrollLeft = k - 40; });
       perbaruiJam();
@@ -596,14 +596,28 @@
         }
       };
     };
-    return api('daftarLogin', { peran: pr }).then(function (r) {
+    return api('daftarLogin', kunciHp({ peran: pr })).then(function (r) {
       daftarHp[pr] = r.pengguna; S.cache.daftarLogin = daftarHp; delete S.cache.daftarPegawai; simpanCache();
       return tampil(r.pengguna);
     }, function (e) {
       if (e.offline && daftarHp[pr]) return tampil(daftarHp[pr]);
+      if (/kode usaha/i.test(e.pesan || '')) return layarKode(e.pesan);
+      if (!e.offline) throw e;
       throw new GalatApi('Untuk masuk pertama kali, HP perlu internet.', true);
     });
   };
+  /* Setiap HP punya tanda pengenal sendiri, supaya PIN yang salah di satu HP tidak mengunci orang lain. Kode usaha cukup diisi sekali. */
+  function kunciHp(d) { var h = muat('bo_hp'); if (!h) { h = uid(); simpan('bo_hp', h); } d.hp = h; d.kode = muat('bo_kode') || ''; return d; }
+  function layarKode(pesan) {
+    return {
+      judul: 'Kode usaha', kembali: true, tanpaPil: true,
+      html: kepalaPin('', 'Masukkan kode usaha', 'Cukup sekali di HP ini. Kodenya bisa ditanyakan ke manajer.') + '<div class="kartu"><div class="medan" style="margin-top:0"><label>Kode usaha</label><input class="input besar" id="kodeU" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12"></div>' + (muat('bo_kode') ? '<p class="kecil" style="color:var(--merah)">' + esc(pesan) + '</p>' : '') + '<button class="tombol penuh besar" id="kodeOk">' + ik('cek') + 'Lanjut</button></div>',
+      setelah: function () {
+        var i = document.getElementById('kodeU'), jalan = function () { var v = i.value.trim(); if (v.length < 4) return toast('Tulis kode usahanya.', true); simpan('bo_kode', v); render(); };
+        document.getElementById('kodeOk').onclick = jalan; i.onkeydown = function (e) { if (e.key === 'Enter') jalan(); }; i.focus();
+      }
+    };
+  }
   LAYAR.loginPin = function (p) {
     var sub = p.keluarUnit ? 'PIN manajer, untuk keluar dari mode HP unit' : p.peran === 'pegawai' ? 'Masukkan PIN 6 angka Anda' : p.peran === 'manajer' ? 'Masukkan PIN Anda. Bila belum pernah membuat PIN sendiri, pakai PIN bersama manajer.' : 'Masukkan PIN Anda atau PIN bersama pengawas';
     return {
@@ -611,7 +625,7 @@
       html: kepalaPin(p.nama, 'Halo, ' + p.nama, sub) + pinPad('padLogin'),
       setelah: function () {
         pasangPin('padLogin', function (pin) {
-          return api('login', { peran: p.peran, userId: p.userId, pin: pin, perangkat: jenisHp() }).then(function (r) {
+          return api('login', kunciHp({ peran: p.peran, userId: p.userId, pin: pin, perangkat: jenisHp() })).then(function (r) {
             S.pinTadi = r.buatPin ? pin : null;
             return p.keluarUnit ? matikanHpUnit(r) : selesaiLogin(r);
           }).catch(function (e) { return e.pesan || 'Gagal masuk.'; });
@@ -884,11 +898,27 @@
       judul: 'Akun', nav: 'akun', pitaDemo: true,
       html: '<div class="kartu baris">' + avatar(u.nama) + '<div><div class="tebal">' + esc(u.nama) + '</div><div class="redup kecil">' + esc(u.peran.charAt(0).toUpperCase() + u.peran.slice(1)) + (u.unit ? ' · ' + String(u.unit).split(',').map(namaUnit).join(', ') : '') + '</div></div></div>' +
         '<div class="kartu"><h2>Penyimpanan</h2><div class="status-baris">' + ik('unggah') + '<span>' + (S.antrean ? S.antrean + ' data menunggu dikirim' : 'Semua data sudah terkirim') + '</span></div><button class="tombol kedua penuh" data-a="pilSinkron">' + ik('segar') + 'Lihat status & kirim</button></div>' +
-        bagianDitolak() + '<div class="kartu rapat">' + itemMenu('pinKu', 'kunci', 'Ganti PIN saya', 'PIN untuk masuk dan absen', function () { S.pinTadi = null; go('gantiPin'); }) + '</div>' + bagianTema() + bagianDemo() +
+        bagianDitolak() + '<div class="kartu rapat">' + (u.peran === 'pegawai' ? itemMenu('jamKu', 'jam', 'Jam kerja saya', 'Absen, jumlah jam, dan bisyaroh Anda', function () { go('jamSaya'); }) : '') + itemMenu('pinKu', 'kunci', 'Ganti PIN saya', 'PIN untuk masuk dan absen', function () { S.pinTadi = null; go('gantiPin'); }) + '</div>' + bagianTema() + bagianDemo() +
         '<button class="tombol garis penuh" style="margin-top:8px" ' + act('keluar', tanyaKeluar) + '>' + ik('keluar') + 'Keluar</button>' +
         '<div class="versi">Binawa Office versi ' + Core.VERSI + '</div>',
       setelah: pasangDemo
     };
+  };
+  LAYAR.jamSaya = function (p) {
+    var bulan = p.bulan || kunciBulan(0), r = rentangBulan(bulan);
+    return apiU('jamSaya', { dari: r[0].toISOString(), sampai: r[1].toISOString() }).then(function (d) {
+      var sah = d.sesi.filter(function (a) { return a.status !== 'batal'; }), telat = sah.filter(function (a) { return a.telatMenit > 0; }).length;
+      return {
+        judul: 'Jam kerja saya', kembali: true,
+        html: '<div class="chips">' + [0, -1, -2].map(function (s) { var b = kunciBulan(s); return '<button class="chip ' + (b === bulan ? 'aktif' : '') + '" ' + act('js_' + b, function () { go('jamSaya', { bulan: b }, { ganti: true }); }) + '>' + esc(FMT.bulan.format(rentangBulan(b)[0].getTime() + 86400000)) + '</button>'; }).join('') + '</div>' +
+          '<div class="kartu">' + ik3('jam', 'sudut') + '<div class="redup kecil">Jumlah jam</div><div class="total-besar angka">' + durasi(d.menit) + '</div><div class="redup kecil">' + sah.length + ' kali jaga' + (telat ? ' · ' + telat + ' kali terlambat' : '') + '</div></div>' +
+          '<div class="kartu rapat">' + (d.sesi.length ? d.sesi.map(function (a) {
+            return '<div class="item"><div class="isi"><div class="t1">' + FMT.hariPendek.format(new Date(a.masuk)) + '</div><div class="t2 angka" style="white-space:normal">' + fmtJam(a.masuk) + ' sampai ' + (a.pulang ? fmtJam(a.pulang) : 'sekarang') + ' · ' + esc(namaUnit(a.unit)) + (a.telatMenit ? ' · <span style="color:var(--merah)">telat ' + a.telatMenit + ' menit</span>' : '') + (a.otomatis ? ' · pulang otomatis' : '') + (a.dikoreksiOleh ? ' · dikoreksi ' + esc(a.dikoreksiOleh) : '') + '</div></div><div class="kanan angka">' + (a.status === 'batal' ? '<span class="label abu">Batal</span>' : durasi(a.menit)) + '</div></div>';
+          }).join('') : '<div class="kosong">' + ik3('kalender') + '<div>Belum ada absen pada bulan ini.</div></div>') + '</div>' +
+          '<div class="judul-bagian">Bisyaroh saya</div><div class="kartu rapat">' + (d.bisyaroh.length ? d.bisyaroh.map(function (b) { return '<div class="item"><div class="ikon-bulat">' + ik3('koin') + '</div><div class="isi"><div class="t1">' + esc(FMT.bulan.format(new Date(new Date(b.dari).getTime() + 86400000))) + '</div><div class="t2">' + durasi(b.menit) + '</div></div><div class="kolom" style="align-items:flex-end"><b class="angka">' + rp(b.nominal) + '</b>' + (b.status === 'dibayar' ? '<span class="label">Sudah dibayar</span>' : '<span class="label kuning">Belum dibayar</span>') + '</div></div>'; }).join('') : '<div class="kosong kecil">Muncul di sini setelah manajer menyimpan perhitungannya.</div>') + '</div>' +
+          '<p class="redup kecil" style="margin:12px 4px">Ada jam yang keliru? Beri tahu manajer, nanti dikoreksi dari menu Absensi.</p>'
+      };
+    });
   };
   function tanyaKeluar() {
     var pesan = S.antrean ? 'Masih ada ' + S.antrean + ' data belum terkirim. Data tetap tersimpan di HP dan terkirim saat Anda masuk lagi.' : 'Anda perlu PIN untuk masuk lagi.';
@@ -927,13 +957,13 @@
       var pintas = '<div class="judul-bagian">Pintasan</div><div class="kartu rapat">' +
         itemMenu('pRekap', 'jam', 'Rekap absensi', 'Per orang, per unit, koreksi jam', function () { go('rekap', {}, { akar: !man }); }) +
         itemMenu('pBis', 'koin', 'Bisyaroh', man ? 'Hitung dari laba dan jam kerja' : 'Lihat pembagian', function () { go('bisyaroh', {}, { akar: !man }); }) +
-        (man ? kasirApi.menuUang() : kasirApi.menuUang() + kasirApi.menuKasir()) +
+        (man ? kasirApi.menuUang() : kasirApi.menuUang() + kasirApi.menuKasir() + kasirApi.menuStok()) +
         (man ? itemMenu('pPengguna', 'users', 'Pegawai & pengguna', 'Tambah pegawai, atur PIN', function () { go('pengguna'); }) : '') + '</div>';
       return {
-        judul: 'Binawa Office', nav: 'mBeranda', pitaDemo: true,
+        judul: 'Binawa Office', nav: 'mBeranda', pitaDemo: true, lebar: true,
         html: '<div class="hero">' + gbr3('toko', 'hero-3d') + '<div class="sapaan">' + sapaan() + ',</div><div class="nama">' + esc(u.nama) + '</div><div class="baris antara" style="align-items:flex-end"><div><div class="jam angka" data-jam></div><div class="tgl" data-tgl></div></div><span class="lencana">' + (man ? 'Manajer' : 'Pengawas') + '</span></div>' + (k ? '<div style="margin-top:12px">' + k.status + '</div>' : '') + '</div>' +
           (man ? pitaVersi() : '') + '<div id="wadahTahan">' + kartuTertahan() + '</div>' + (S.ditolak.length ? '<button class="kartu tombol-kartu perhatian" ' + act('keTolak', function () { go(man ? 'lainnya' : 'akun', {}, { akar: true }); }) + '><div class="status-baris" style="padding:0">' + ik('awas') + '<span class="kecil"><b>' + S.ditolak.length + ' data ditolak server.</b> Ketuk untuk melihat dan mengirim ulang.</span></div></button>' : '') +
-          (k ? k.tombol : '') + kasirApi.kartuPeriksa() + kasirApi.ringkasJualan() + kasirApi.kartuRingkas() + '<div class="judul-bagian">Absensi hari ini</div>' + isi + pintas,
+          (k ? k.tombol : '') + '<div class="dua-kolom"><div>' + kasirApi.kartuPeriksa() + kasirApi.ringkasJualan() + kasirApi.kartuRingkas() + '</div><div><div class="judul-bagian">Absensi hari ini</div>' + isi + pintas + '</div></div>',
         setelah: kasirApi.muatRingkas
       };
     });
@@ -1157,10 +1187,12 @@
           '</tbody></table><div class="baris antara kecil" style="margin-top:10px"><span class="redup">Pos pegawai ' + rp(h.posPegawai) + ' · pos manajer ' + rp(h.posManajer) + '</span><span class="redup">Sisa pembulatan ' + rp(h.sisa) + '</span></div>' +
           h.peringatan.map(function (w) { return '<div class="status-baris kecil" style="color:var(--merah)">' + ik('awas') + w + '</div>'; }).join('');
       }
+      var belum = Core.tglKey(new Date()) < Core.tglKey(new Date(r[1].getTime() - 1)), ada = d.riwayat.some(function (b) { return b.dari === r[0].toISOString(); });
       var html = tabs +
         '<div class="judul-bagian">Periode</div><div class="chips">' + bulanOpsi.map(function (b) {
           return '<button class="chip ' + (b === bulan ? 'aktif' : '') + '" ' + act('bl_' + b, function () { go('bisyaroh', { tab: 'hitung', bulan: b }, { ganti: true }); }) + '>' + esc(FMT.bulan.format(rentangBulan(b)[0].getTime() + 86400000)) + '</button>';
         }).join('') + '</div>' +
+        (belum ? '<div class="kartu perhatian"><div class="status-baris" style="padding:0">' + ik('info') + '<span class="kecil">Bulan ini belum selesai, jadi angkanya masih perkiraan. Bisyaroh bisa disimpan mulai ' + fmtTgl(new Date(r[1].getTime() - 1)) + '.</span></div></div>' : ada ? '' : '<div class="kartu kecil redup">Setelah disimpan, laba bulan ini dikunci. Nota, belanja, atau pembatalan yang dicatat belakangan dihitung di bulan berjalan.</div>') +
         '<div class="kartu"><h2>1. Laba operasional per unit</h2><p class="redup kecil" style="margin-top:-6px">' + (otomatis && otomatis.omzet ? 'Terisi otomatis dari kasir, belanja, dan catatan kas. Masih bisa diubah bila perlu.' : 'Belum ada penjualan tercatat pada bulan ini, jadi isi dari laporan keuangan.') + '</p>' +
         Core.UNIT_LABA.map(function (u) { return '<div class="medan"><label>' + u.nama + '</label><div class="input-rp"><input class="input angka" inputmode="numeric" data-laba="' + u.kode + '" value="' + esc(f.laba[u.kode]) + '" placeholder="0"></div></div>'; }).join('') + (otomatis && otomatis.omzet ? (otomatis.peringatan.map(function (w) { return '<div class="status-baris kecil" style="color:var(--merah);padding:4px 0">' + ik('awas') + '<span>' + esc(w) + '</span></div>'; }).join('') + (otomatis.biayaBersama ? '<p class="redup kecil">Biaya bersama ' + rp(otomatis.biayaBersama) + ' (listrik, internet, dan sejenisnya) tidak dikurangkan di sini, karena dibayar dari pos operasional.</p>' : '') + '<button class="tombol kecil garis" ' + act('isiLaba', function () { isiOtomatis(); render(); }) + '>' + ik('segar') + 'Isi ulang dari kasir</button>') : '') + '</div>' +
         '<div class="kartu"><div class="baris antara"><h2 style="margin:0">2. Persentase</h2><span class="redup kecil">bisa diubah</span></div>' +
@@ -1177,6 +1209,7 @@
         '<div class="kartu" id="hasilBis"></div>' +
         '<button class="tombol penuh besar" ' + act('simpanBis', function () {
           var h = hitung();
+          if (belum) return toast('Bulan ini belum selesai. Simpan mulai ' + fmtTgl(new Date(r[1].getTime() - 1)) + '.', true);
           if (h.totalLaba <= 0) return toast('Isi laba operasional dulu.', true);
           if (f.persenGaji + f.persenOperasional + f.persenSaving !== 100) return toast('Persen gaji + operasional + saving harus 100%.', true);
           konfirmasi('Simpan bisyaroh ' + FMT.bulan.format(r[0].getTime() + 86400000) + '?', 'Total dibagikan ' + rp(h.dibagi) + ' untuk ' + h.rincian.length + ' orang.', 'Simpan').then(function (y) {
@@ -1240,7 +1273,7 @@
           '<div class="kartu rapat">' + d.rincian.map(function (x) {
             return '<div class="item">' + avatar(x.nama) + '<div class="isi"><div class="t1">' + esc(x.nama) + '</div><div class="t2">' + (x.peran === 'manajer' ? 'Manajer' : durasi(x.menit) + (x.tambahanJam ? ' (termasuk +' + x.tambahanJam + ' jam)' : '')) +
               (x.status === 'dibayar' ? ' · <span style="color:var(--hijau-2)">dibayar ' + esc(x.metode) + '</span>' : '') + '</div></div><div class="kolom" style="align-items:flex-end"><b class="angka">' + rp(x.nominal) + '</b>' +
-              (man ? (x.status === 'dibayar' ? '<button class="tombol kecil garis" style="min-height:30px" ' + act('ub_' + x.id, function () { bayar(x, true); }) + '>Batal</button>' : '<button class="tombol kecil kedua" style="min-height:30px" ' + act('by_' + x.id, function () { bayar(x); }) + '>Bayar</button>') : (x.status === 'dibayar' ? '<span class="label">Dibayar</span>' : '<span class="label kuning">Belum</span>')) +
+              (man ? (x.status === 'dibayar' ? '<button class="tombol kecil garis" ' + act('ub_' + x.id, function () { bayar(x, true); }) + '>Batal</button>' : '<button class="tombol kecil kedua" ' + act('by_' + x.id, function () { bayar(x); }) + '>Bayar</button>') : (x.status === 'dibayar' ? '<span class="label">Dibayar</span>' : '<span class="label kuning">Belum</span>')) +
               '</div></div>';
           }).join('') + '</div>' +
           (man ? '<button class="tombol garis penuh" style="margin-top:14px;color:var(--merah)" ' + act('hapusBis', function () {
@@ -1266,33 +1299,42 @@
     return {
       judul: 'Lainnya', nav: 'lainnya', pitaDemo: true,
       html: '<div class="kartu baris">' + avatar(u.nama) + '<div style="flex:1"><div class="tebal">' + esc(u.nama) + '</div><div class="redup kecil">Manajer</div></div></div>' +
-        '<div class="judul-bagian">Kasir, uang & stok</div><div class="kartu rapat">' + kasirApi.menuUang() + kasirApi.menuKasir() + '</div>' +
-        '<div class="judul-bagian">Absensi & bisyaroh</div><div class="kartu rapat">' + itemMenu('mRekap', 'jam', 'Absensi', 'Rekap jam, koreksi, unduh', function () { go('rekap'); }) + itemMenu('mBis', 'koin', 'Bisyaroh', 'Hitung dari laba dan jam kerja', function () { go('bisyaroh'); }) + '</div>' +
-        '<div class="judul-bagian">Kelola</div><div class="kartu rapat">' +
-        itemMenu('mPengguna', 'users', 'Pegawai & pengguna', 'Tambah, ubah unit, ganti PIN', function () { go('pengguna'); }) +
-        itemMenu('mJadwal', 'kalender', 'Jadwal operasional', 'Sesi buka per hari, Mart dan Bakaran', function () { go('jadwal'); }) +
-        itemMenu('mAtur', 'atur', 'Aturan & struk', 'Toleransi, persentase, teks struk', function () { go('pengaturan'); }) +
-        itemMenu('mAi', 'kamera', 'Baca nota dengan AI', 'Pasang kunci gratis dari Google', function () { go('aiAtur'); }) +
-        itemMenu('mLok', 'lokasi', 'Lokasi absen', 'Titik BINAWA dan radius', function () { go('lokasi'); }) +
-        itemMenu('mPinKu', 'kunci', 'Ganti PIN saya', 'PIN Anda sendiri', function () { S.pinTadi = null; go('gantiPin'); }) +
-        itemMenu('mPin', 'perisai', 'PIN bersama', 'Untuk pengawas dan manajer baru', function () { go('pinBersama'); }) +
-        itemMenu('mMasuk', 'users', 'HP yang sedang masuk', 'Keluarkan HP yang hilang atau diganti', function () { go('hpMasuk'); }) +
-        itemMenu('mHp', 'hp', 'HP unit', 'Jadikan HP ini HP unit, cabut akses', function () { go('hpUnit'); }) +
-        itemMenu('mLog', 'daftar', 'Riwayat aktivitas', 'Siapa mengubah apa', function () { go('log'); }) +
-        itemMenu('mCadang', 'unduh', 'Unduh cadangan', 'Simpan salinan data di luar akun Google', function () { go('cadangan'); }) + '</div>' +
+        '<div class="judul-bagian">Kasir</div><div class="kartu rapat">' + kasirApi.menuKasir() + '</div>' +
+        '<div class="judul-bagian">Uang & barang</div><div class="kartu rapat">' + kasirApi.menuUang() + kasirApi.menuStok() + '</div>' +
+        '<div class="judul-bagian">Pegawai</div><div class="kartu rapat">' + itemMenu('mRekap', 'jam', 'Absensi', 'Rekap jam, koreksi, unduh', function () { go('rekap'); }) + itemMenu('mBis', 'koin', 'Bisyaroh', 'Hitung dari laba dan jam kerja', function () { go('bisyaroh'); }) +
+        itemMenu('mPengguna', 'users', 'Pegawai & pengguna', 'Tambah, ubah unit, ganti PIN', function () { go('pengguna'); }) + '</div>' +
+        '<div class="judul-bagian">Lain-lain</div><div class="kartu rapat">' + itemMenu('mKelola', 'atur', 'Pengaturan', 'Jadwal, struk, keamanan, AI, cadangan', function () { go('kelola'); }) + '</div>' +
         '<div class="judul-bagian">Aplikasi</div>' +
         '<div class="kartu"><div class="status-baris">' + ik('unggah') + '<span>' + (S.antrean ? S.antrean + ' data menunggu dikirim' : 'Semua data sudah terkirim') + '</span></div></div>' +
-        '<div id="wadahTahan">' + kartuTertahan() + '</div>' + bagianDitolak() + bagianTema() + bagianDemo() +
+        '<div id="wadahTahan">' + kartuTertahan() + '</div>' + bagianDitolak() + bagianDemo() +
         '<button class="tombol garis penuh" style="margin-top:8px" ' + act('keluarM', tanyaKeluar) + '>' + ik('keluar') + 'Keluar</button>' +
         '<div class="versi">Binawa Office versi ' + Core.VERSI + (S.cache.versiServer && S.cache.versiServer !== Core.VERSI ? ' · server ' + esc(S.cache.versiServer) : '') + '</div>',
       setelah: pasangDemo
+    };
+  };
+  LAYAR.kelola = function () {
+    return {
+      judul: 'Pengaturan', kembali: true,
+      html: '<div class="judul-bagian">Usaha</div><div class="kartu rapat">' +
+        itemMenu('mJadwal', 'kalender', 'Jadwal operasional', 'Sesi buka per hari, Mart dan Bakaran', function () { go('jadwal'); }) +
+        itemMenu('mAtur', 'struk', 'Aturan & struk', 'Toleransi, persentase, struk, QRIS, nomor WA', function () { go('pengaturan'); }) +
+        itemMenu('mLok', 'lokasi', 'Lokasi absen', 'Titik BINAWA dan radius', function () { go('lokasi'); }) +
+        itemMenu('mAi', 'kamera', 'Baca nota dengan AI', 'Pasang kunci gratis dari Google', function () { go('aiAtur'); }) + '</div>' +
+        '<div class="judul-bagian">Keamanan</div><div class="kartu rapat">' +
+        itemMenu('mPinKu', 'kunci', 'Ganti PIN saya', 'PIN Anda sendiri', function () { S.pinTadi = null; go('gantiPin'); }) +
+        itemMenu('mPin', 'perisai', 'PIN bersama', 'Untuk pengawas dan manajer baru', function () { go('pinBersama'); }) +
+        itemMenu('mMasuk', 'user', 'HP yang sedang masuk', 'Keluarkan HP yang hilang atau diganti', function () { go('hpMasuk'); }) +
+        itemMenu('mHp', 'hp', 'HP unit', 'Jadikan HP ini HP unit, cabut akses', function () { go('hpUnit'); }) + '</div>' +
+        '<div class="judul-bagian">Data</div><div class="kartu rapat">' +
+        itemMenu('mCadang', 'unduh', 'Unduh cadangan', 'Simpan salinan data di luar akun Google', function () { go('cadangan'); }) +
+        itemMenu('mLog', 'daftar', 'Riwayat aktivitas', 'Siapa mengubah apa', function () { go('log'); }) + '</div>' + bagianTema()
     };
   };
   LAYAR.hpMasuk = function () {
     return apiU('sesiDaftar').then(function (d) {
       return {
         judul: 'HP yang sedang masuk', kembali: true,
-        html: '<p class="redup kecil" style="margin:4px">Keluarkan HP yang hilang, dijual, atau milik orang yang sudah berhenti. HP yang tidak dipakai 30 hari keluar sendiri. HP unit diatur di Lainnya, HP unit.</p><div class="kartu rapat">' + (d.sesi.map(function (x) {
+        html: '<p class="redup kecil" style="margin:4px">Keluarkan HP yang hilang, dijual, atau milik orang yang sudah berhenti. HP yang tidak dipakai 30 hari keluar sendiri. HP unit diatur di Lainnya, Pengaturan, HP unit.</p><div class="kartu rapat">' + (d.sesi.map(function (x) {
           return '<div class="item">' + avatar(x.nama) + '<div class="isi"><div class="t1">' + esc(x.nama) + '</div><div class="t2">' + esc(x.perangkat || 'HP') + ' · ' + esc(x.peran) + '</div><div class="t2">Terakhir ' + fmtTgl(x.terakhir) + ' ' + fmtJam(x.terakhir) + '</div></div>' + (x.ini ? '<span class="label">HP ini</span>' : '<button class="tombol kecil garis" ' + act('sc_' + x.id, function () {
             konfirmasi('Keluarkan HP ' + x.nama + '?', 'HP itu harus memasukkan PIN lagi. Data yang belum terkirim tetap tersimpan di HP itu.', 'Keluarkan', true).then(function (y) { if (y) apiU('sesiCabut', { id: x.id }).then(function () { toast('HP dikeluarkan.'); render(); }).catch(function (e) { toast(e.pesan, true); }); });
           }) + '>Keluarkan</button>') + '</div>';
@@ -1304,15 +1346,15 @@
     return {
       judul: 'Cadangan data', kembali: true,
       html: '<div class="kartu"><div class="baris"><div class="ikon-bulat">' + ik3('perisai') + '</div><div><div class="tebal">Salinan harian berjalan sendiri</div><div class="redup kecil">Server menyalin seluruh data ke Google Drive setiap hari dan menyimpan 14 hari terakhir ditambah tanggal 1 tiap bulan.</div></div></div></div>' +
-        '<div class="kartu"><h2>Simpan di luar akun Google</h2><p class="redup kecil" style="margin-top:-6px">Bila akun Google-nya terkunci atau terhapus, salinan di Drive ikut hilang. Unduh berkas ini sebulan sekali dan simpan di laptop atau akun lain. Isinya seluruh data termasuk harga beli, tanpa PIN dan foto, jadi jangan dibagikan di grup.</p><button class="tombol penuh" id="unduhCad">' + ik('unduh') + 'Unduh cadangan</button><p class="redup kecil" id="infoCad" style="margin-bottom:0">' + (S.cache.cadangan ? 'Terakhir diunduh dari HP ini: ' + fmtTgl(S.cache.cadangan) : 'Belum pernah diunduh dari HP ini.') + '</p></div>',
+        '<div class="kartu"><h2>Simpan di luar akun Google</h2><p class="redup kecil" style="margin-top:-6px">Bila akun Google-nya terkunci atau terhapus, salinan di Drive ikut hilang. Unduh berkas ini sebulan sekali dan simpan di laptop atau akun lain. Isinya seluruh data termasuk harga beli, tanpa PIN dan foto, jadi jangan dibagikan di grup.</p><div class="medan"><label>Yang diunduh</label><select class="input" id="bulanCad"><option value="">Semua data</option>' + [0, -1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11].map(function (s) { var b = kunciBulan(s); return '<option value="' + b + '">' + esc(FMT.bulan.format(rentangBulan(b)[0].getTime() + 86400000)) + '</option>'; }).join('') + '</select></div><p class="redup kecil" id="ketCad">Semua data bisa berukuran besar setelah beberapa bulan. Bila sinyalnya lemah, unduh per bulan.</p><button class="tombol penuh" id="unduhCad">' + ik('unduh') + 'Unduh cadangan</button><p class="redup kecil" id="infoCad" style="margin-bottom:0">' + (S.cache.cadangan ? 'Terakhir diunduh dari HP ini: ' + fmtTgl(S.cache.cadangan) : 'Belum pernah diunduh dari HP ini.') + '</p></div>',
       setelah: function () {
         document.getElementById('unduhCad').onclick = function () {
-          var b = this; b.disabled = true;
-          apiU('cadangan').then(function (d) {
+          var b = this, bl = document.getElementById('bulanCad').value, isi = b.innerHTML; b.disabled = true; b.innerHTML = '<div class="putar kecil-putar"></div>Menyiapkan…';
+          apiU('cadangan', { bulan: bl }).then(function (d) {
             var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d)], { type: 'application/json' }));
-            a.download = 'cadangan-binawa-' + Core.tglKey(new Date()) + '.json'; document.body.appendChild(a); a.click(); a.remove();
+            a.download = 'cadangan-binawa-' + (bl ? 'bulan-' + bl : 'semua-' + Core.tglKey(new Date())) + '.json'; document.body.appendChild(a); a.click(); a.remove();
             S.cache.cadangan = new Date().toISOString(); simpanCache(); toast('Cadangan diunduh.'); render();
-          }).catch(function (e) { b.disabled = false; toast(e.pesan, true); });
+          }).catch(function (e) { b.disabled = false; b.innerHTML = isi; toast(e.pesan, true); });
         };
       }
     };
@@ -1332,7 +1374,7 @@
         judul: 'Pegawai & pengguna', kembali: true,
         html: '<button class="tombol penuh" ' + act('tambahU', function () { formPengguna(null); }) + '>' + ik('plus') + 'Tambah orang</button>' +
           bagian('pegawai', 'Pegawai') + bagian('manajer', 'Manajer') + bagian('pengawas', 'Pengawas / pengasuh') +
-          '<p class="redup kecil" style="margin:12px 4px">Pegawai dan manajer punya PIN sendiri. Pengawas boleh memakai PIN bersama (Lainnya, PIN bersama). Bila ada yang lupa PIN, ketuk namanya lalu isi PIN baru.</p>'
+          '<p class="redup kecil" style="margin:12px 4px">Pegawai dan manajer punya PIN sendiri. Pengawas boleh memakai PIN bersama (Lainnya, Pengaturan, PIN bersama). Bila ada yang lupa PIN, ketuk namanya lalu isi PIN baru.</p>'
       };
     });
   };
@@ -1425,8 +1467,9 @@
       var p = d.pengaturan;
       var medan = function (k, label, sat) { return '<div class="medan"><label>' + label + '</label><div class="baris"><input class="input angka" inputmode="numeric" data-k="' + k + '" value="' + esc(p[k]) + '">' + (sat ? '<span class="redup" style="min-width:52px">' + sat + '</span>' : '') + '</div></div>'; };
       return {
-        judul: 'Aturan', kembali: true,
-        html: '<div class="kartu"><h2>Umum</h2><div class="medan"><label>Nama usaha (tampil di struk & laporan)</label><input class="input" data-k="namaUsaha" data-teks value="' + esc(p.namaUsaha) + '"></div></div>' +
+        judul: 'Aturan & struk', kembali: true,
+        html: '<div class="kartu"><h2>Umum</h2><div class="medan"><label>Nama usaha (tampil di struk & laporan)</label><input class="input" data-k="namaUsaha" data-teks value="' + esc(p.namaUsaha) + '"></div><div class="medan"><label>Nomor WhatsApp laporan (boleh kosong)</label><input class="input angka" inputmode="tel" data-k="waLaporan" data-teks value="' + esc(p.waLaporan || '') + '" placeholder="mis. 0812…"></div><p class="redup kecil" style="margin:0">Ringkasan laporan langsung dibuka ke nomor ini, misalnya nomor pengasuh.</p></div>' +
+          '<div class="kartu"><h2>Kode usaha</h2><p class="redup kecil" style="margin-top:-6px">Bila diisi, HP yang baru pertama masuk harus menulis kode ini dulu sebelum melihat daftar nama. HP yang sedang masuk tidak terganggu. Kosongkan untuk mematikan.</p><div class="medan"><label>Kode (4 sampai 12 huruf atau angka)</label><input class="input" data-k="kodeUsaha" data-teks autocomplete="off" autocapitalize="characters" maxlength="12" value="' + esc(p.kodeUsaha || '') + '" placeholder="kosong = tidak dipakai"></div></div>' +
           '<div class="kartu"><h2>Absensi</h2>' + medan('toleransiMenit', 'Toleransi terlambat', 'menit') + medan('lemburMaksMenit', 'Absen pulang masih bisa sampai lewat jam tutup', 'menit') + medan('durasiDefaultJam', 'Lupa pulang di luar jadwal ditutup setelah', 'jam') + medan('logoutHpUnitMenit', 'HP unit kembali ke daftar nama setelah diam', 'menit') +
           '<label class="saklar"><span>Wajib foto saat absen</span><input type="checkbox" data-k="wajibFoto" ' + (p.wajibFoto ? 'checked' : '') + '></label></div>' +
           '<div class="kartu"><h2>Bisyaroh (bawaan)</h2><p class="redup kecil" style="margin-top:-6px">Gaji + operasional + saving harus 100%.</p>' + medan('persenGaji', 'Pos gaji', '%') + medan('persenOperasional', 'Pos operasional', '%') + medan('persenSaving', 'Pos saving', '%') + medan('persenPegawai', 'Bagian pegawai dari pos gaji (sisanya manajer)', '%') + '</div>' +
@@ -1446,7 +1489,7 @@
               var k = el.getAttribute('data-k');
               baru[k] = el.type === 'checkbox' ? el.checked : el.hasAttribute('data-teks') ? el.value.trim() : Number(el.value.replace(',', '.'));
             });
-            apiU('pengaturanSimpan', { pengaturan: baru }).then(function (r) { S.cache.pengaturan = r.pengaturan; simpanCache(); toast('Tersimpan.'); kembali(); }).catch(function (e) { toast(e.pesan, true); });
+            apiU('pengaturanSimpan', { pengaturan: baru }).then(function (r) { simpan('bo_kode', r.pengaturan.kodeUsaha || null); S.cache.pengaturan = r.pengaturan; simpanCache(); toast('Tersimpan.'); kembali(); }).catch(function (e) { toast(e.pesan, true); });
           };
         }
       };

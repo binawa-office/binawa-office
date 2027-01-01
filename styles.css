@@ -630,7 +630,7 @@ label.tombol input[type=file] { position: absolute; width: 1px; height: 1px; opa
 .grafik .info b { font-size: 19px; }
 .grafik .info small { display: block; font-size: 12px; color: var(--teks-2); }
 .grafik .bidang { position: relative; height: 132px; padding-right: 36px; margin-top: 16px; display: flex; align-items: flex-end; border-bottom: 1px solid var(--garis); background: linear-gradient(var(--garis), var(--garis)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--garis), var(--garis)) 0 50% / 100% 1px no-repeat; }
-.grafik .skala { position: absolute; right: 0; font-size: 10.5px; color: var(--teks-2); pointer-events: none; line-height: 1.3; }
+.grafik .skala { position: absolute; right: 0; font-size: 12px; color: var(--teks-2); pointer-events: none; line-height: 1.3; }
 .grafik .bidang button { flex: 1; min-width: 0; height: 100%; border: 0; background: none; padding: 0 1px; display: flex; align-items: flex-end; justify-content: center; }
 .grafik .tumpuk { width: 100%; max-width: 20px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
 .grafik .tumpuk i { display: block; min-height: 2px; }
@@ -654,4 +654,39 @@ label.tombol input[type=file] { position: absolute; width: 1px; height: 1px; opa
   #cetak .r { text-align: right; }
   #cetak tr, #cetak table { break-inside: avoid; }
   #cetak .t td { font-weight: 700; background: #eaf6ee; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* ---------- 3.1.0 ---------- */
+/* Semua yang diketuk paling kecil 48 px */
+.chip, .tombol.kecil { min-height: 48px; }
+.chip { padding: 9px 16px; }
+.atas .kembali, .langkah button, .baris-sesi [data-hapus-sesi] { width: 48px; height: 48px; min-height: 48px; }
+.status-sinkron { min-height: 44px; }
+.input-mini, .baris-sesi .input, .dua-pilih button { min-height: 48px; }
+.langkah input { height: 48px; }
+.tautan { min-height: 44px; display: inline-flex; align-items: center; }
+.cek { min-height: 48px; }
+.cek input { flex: none; }
+.rinci summary, details > summary { min-height: 44px; }
+details > summary:not(.baris) { line-height: 44px; }
+.nav button, .label, .ubin .hg small { font-size: 12px; }
+/* Batang rugi memanjang ke kiri dari garis nol */
+.batang-unit > div { grid-template-columns: 62px 1fr 104px; }
+.batang-unit b { text-align: right; white-space: nowrap; }
+.baris-uang b { white-space: nowrap; }
+.batang-unit .jalur { position: relative; }
+.batang-unit .jalur u { position: absolute; top: -3px; bottom: -3px; width: 1.5px; background: var(--teks-2); opacity: .5; }
+.batang-unit i.rugi { opacity: 1; background: var(--merah); border-radius: 4px 0 0 4px; }
+.kartu { position: relative; }
+.kartu > .sudut { position: absolute; right: 14px; top: 10px; width: 50px; height: 50px; }
+.cari-saring { display: grid; gap: 8px; margin-bottom: 10px; }
+.pilih-kategori { font-weight: 700; }
+.item.lagi { min-height: 48px; }
+.isian-harga { padding: 14px 16px 10px; margin: 10px 0; }
+.isian-harga .medan { margin: 8px 0 4px; }
+.lengket { position: -webkit-sticky; position: sticky; bottom: 12px; z-index: 5; }
+@media (min-width: 900px) {
+  #app.lebar { max-width: 1040px; }
+  #app.lebar .dua-kolom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  #app.lebar .dua-kolom > div > .judul-bagian:first-child { margin-top: 8px; }
 }

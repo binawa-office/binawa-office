@@ -8,7 +8,7 @@
 var Core = (function () {
   'use strict';
 
-  var VERSI = '3.0.0';
+  var VERSI = '3.1.0';
   var TZ_OFFSET_MENIT = 7 * 60; // WIB (UTC+7), Indonesia tidak memakai jam musim panas
   var HARI = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
@@ -54,6 +54,8 @@ var Core = (function () {
     strukKepalaBakaran: 'BINAWA Bakaran',
     strukKaki: 'Terima kasih, jazakumullah khairan.',
     diskonMaksPersen: 50,        // batas diskon job besar Printing untuk pegawai
+    kodeUsaha: '',               // kosong = daftar nama tampil langsung di layar masuk
+    waLaporan: '',               // nomor WhatsApp tujuan laporan, mis. pengasuh
     stokMinBawaan: 3             // batas stok menipis bila barang tidak punya batas sendiri
   };
 
@@ -452,13 +454,16 @@ var Core = (function () {
   }
 
   /* Ringkasan satu hari di satu kasir. Bon, cicilan, dan pengembalian dihitung pada hari uangnya berpindah. */
-  function hitungKas(nota, tempat, tanggal, keluar) {
-    var h = { tunai: 0, qris: 0, bonTunai: 0, bonQris: 0, kembaliTunai: 0, kembaliQris: 0, keluar: 0, tambahan: 0, belum: 0, omzet: 0, jumlahNota: 0, perUnit: {} };
+  function hitungKas(nota, tempat, tanggal, keluar, batas) {
+    /* batas = jam kas ditutup. Uang dari nota sesudah jam itu tidak ikut terhitung saat uang laci dihitung (tunaiSesudah). */
+    batas = batas ? keDate(batas).getTime() : Infinity;
+    var h = { tunaiSesudah: 0, tunai: 0, qris: 0, bonTunai: 0, bonQris: 0, kembaliTunai: 0, kembaliQris: 0, keluar: 0, tambahan: 0, belum: 0, omzet: 0, jumlahNota: 0, perUnit: {} };
     nota.forEach(function (n) {
       if (n.tempat !== tempat) return;
       uangNota(n).forEach(function (x) {
         if (tglKey(x.w) !== tanggal) return;
         var q = x.m === 'QRIS';
+        if (!q && keDate(x.w).getTime() > batas) h.tunaiSesudah += x.j;
         if (x.t === 'jual') h[q ? 'qris' : 'tunai'] += x.j; else if (x.t === 'bon') h[q ? 'bonQris' : 'bonTunai'] += x.j; else h[q ? 'kembaliQris' : 'kembaliTunai'] -= x.j;
       });
       if (n.status === 'batal' || tglKey(n.waktu) !== tanggal) return;
@@ -471,6 +476,15 @@ var Core = (function () {
     h.tunaiBersih = h.tunaiMasuk - h.kembaliTunai - h.keluar + h.tambahan; // perubahan isi laci hari itu
     h.qrisMasuk = h.qris + h.bonQris - h.kembaliQris;
     return h;
+  }
+  /* Selisih laci dihitung dari catatan terbaru, bukan angka saat ditutup: nota dari HP yang offline bisa menyusul */
+  function seharusnyaKas(k, h) { return (Number(k.modalAwal) || 0) + h.tunaiBersih - h.tunaiSesudah; }
+  function selisihKas(k, h) { return (Number(k.tunaiFisik) || 0) - seharusnyaKas(k, h); }
+  /* Nomor antrean Bakaran: tiap HP punya deretnya sendiri (1, 2, 3 / 101, 102 / 201, 202), jadi tidak kembar walau offline */
+  function antreanBerikut(nota, deret) {
+    deret = Number(deret) || 0; var n = 0;
+    nota.forEach(function (x) { var a = Number(x.antrean) || 0, d = a >= 1000 ? Math.floor(a / 1000) - 1 : Math.floor(a / 100); if (a && d === deret) n = Math.max(n, a >= 1000 ? a % 1000 : a % 100); });
+    return ++n > 99 ? (deret + 1) * 1000 + n : deret * 100 + n;
   }
   /* Bagi pembayaran cicilan ke nota terlama dulu */
   function bagiCicilan(nota, jumlah) {
@@ -495,6 +509,7 @@ var Core = (function () {
       if (cari(ev.nota.id)) return;
       n = JSON.parse(JSON.stringify(ev.nota)); n.kasirId = ev.userId; n.kasirNama = oleh; n.status = 'sah';
       nota.push(n); ubahStok(n.items, -1);
+      if (n.metode === 'Tunai' && (st.kas || []).some(function (x) { return x.id === n.tempat + '_' + tglKey(n.waktu) && x.status === 'tutup' && keDate(n.waktu) > keDate(x.ditutupPada); })) (st.sisaTerakhir = st.sisaTerakhir || {})[n.tempat] = (Number(st.sisaTerakhir[n.tempat]) || 0) + n.total;
     } else if (ev.tipe === 'batalJual') {
       n = cari(ev.notaId);
       if (n && n.status !== 'batal') {
@@ -537,7 +552,7 @@ var Core = (function () {
       else if (ev.tipe === 'kasBuka' && k.status === 'buka') k.modalAwal = Number(ev.modalAwal) || 0;
       if (ev.tipe === 'kasTutup') {
         k.status = 'tutup'; k.tunaiSistem = ev.tunaiSistem; k.qrisSistem = ev.qrisSistem; k.tunaiFisik = ev.tunaiFisik;
-        k.selisih = ev.tunaiFisik - ev.tunaiSistem; k.setorBri = ev.setorBri; k.sisaKas = ev.tunaiFisik - ev.setorBri;
+        k.selisih = ev.tunaiFisik - ev.tunaiSistem; k.setorBri = ev.setorBri; k.setorKe = ev.setorKe === 'TUNAI' ? 'TUNAI' : 'BRI'; k.sisaKas = ev.tunaiFisik - ev.setorBri;
         k.catatan = ev.catatan || ''; k.ditutupOleh = oleh; k.ditutupPada = ev.waktu;
         (st.sisaTerakhir = st.sisaTerakhir || {})[ev.tempat] = k.sisaKas;
       }
@@ -573,6 +588,7 @@ var Core = (function () {
       });
       return p;
     }
+    function pengaturanUntuk(ctx) { var p = pengaturan(); if (ctx.peran !== 'manajer') { delete p.kodeUsaha; if (ctx.peran !== 'pengawas') delete p.waLaporan; } return p; }
     function jadwal() {
       var j = db.all('Jadwal');
       return j.length ? j.map(function (s) { return { hari: Number(s.hari), sesi: s.sesi, buka: normJam(s.buka), tutup: normJam(s.tutup), unit: s.unit === 'BK' ? 'BK' : '' }; }) : JADWAL_AWAL;
@@ -623,18 +639,32 @@ var Core = (function () {
       return buatToken(env.secret, isi);
     }
     /* Setiap login tercatat sebagai satu HP, supaya manajer bisa mengeluarkannya */
-    function sesiBaru(u, perangkat) {
+    function idHp(v) { return String(v || '').replace(/[^\w-]/g, '').slice(0, 40); }
+    /* Kode usaha (bila dinyalakan manajer) diminta sekali tiap HP sebelum daftar nama ditampilkan */
+    function rapiKode(v) { return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+    function cekKode(d) {
+      var k = rapiKode(pengaturan().kodeUsaha); if (!k) return;
+      if (env.batasCoba('kode:' + idHp(d.hp)) >= 10 || env.batasCoba('kode') >= 200) gagal('Terlalu banyak kode salah. Coba lagi 5 menit lagi.');
+      if (rapiKode(d.kode) === k) return;
+      if (d.kode) { env.catatGagal('kode:' + idHp(d.hp)); env.catatGagal('kode'); }
+      gagal(d.kode ? 'Kode usaha salah. Tanyakan ke manajer.' : 'Masukkan kode usaha dulu. Tanyakan ke manajer.');
+    }
+    function sesiBaru(u, perangkat, hp) {
       var id = env.uid(), now = iso(env.now()), semua = db.all('Sesi'), batas = env.now().getTime() - 2 * UMUR_LOGIN_HARI * 86400000;
       var simpan = semua.filter(function (x) { return keDate(x.terakhir).getTime() > batas; });
       if (semua.length - simpan.length > 50) db.setAll('Sesi', simpan);
-      db.add('Sesi', { id: id, userId: u.id, nama: u.nama, peran: u.peran, perangkat: String(perangkat || 'HP').slice(0, 60), dibuat: now, terakhir: now, aktif: true });
+      db.add('Sesi', { id: id, userId: u.id, nama: u.nama, peran: u.peran, perangkat: String(perangkat || 'HP').slice(0, 60), dibuat: now, terakhir: now, aktif: true, hp: idHp(hp) });
       return id;
     }
-    function cekPin(u, pin, kunci) {
-      if (env.batasCoba(kunci) >= 5) gagal('Terlalu banyak PIN salah untuk ' + u.nama + '. Coba lagi 5 menit lagi.');
+    /* PIN salah dihitung per HP, supaya orang lain tidak bisa mengunci nama seseorang dari HP-nya sendiri. HP yang belum pernah
+       dipakai orang itu juga kena batas bersama, supaya PIN tidak bisa ditebak dengan berganti-ganti HP. */
+    function cekPin(u, pin, kunci, hp) {
+      var bersama = kunci; if (hp) kunci += ':' + hp;
+      var kenal = !!hp && db.all('Sesi').some(function (x) { return String(x.userId) === String(u.id) && String(x.hp || '') === hp; });
+      if (env.batasCoba(kunci) >= 5 || (!kenal && env.batasCoba(bersama) >= (hp ? 20 : 5))) gagal('Terlalu banyak PIN salah untuk ' + u.nama + '. Coba lagi 5 menit lagi.');
       if (!pinValid(pin)) gagal('PIN harus 6 angka.');
       var benar = u.pinHash ? hashPin(env.salt, u.id, pin) === String(u.pinHash) : u.peran !== 'pegawai' && hashPin(env.salt, u.peran, pin) === env.prop('PIN_' + u.peran);
-      if (!benar) { env.catatGagal(kunci); gagal(u.pinHash && u.peran !== 'pegawai' && hashPin(env.salt, u.peran, pin) === env.prop('PIN_' + u.peran) ? 'PIN bersama tidak berlaku lagi untuk ' + u.nama + '. Pakai PIN sendiri.' : 'PIN salah.'); }
+      if (!benar) { env.catatGagal(kunci); if (hp && !kenal) env.catatGagal(bersama); gagal(u.pinHash && u.peran !== 'pegawai' && hashPin(env.salt, u.peran, pin) === env.prop('PIN_' + u.peran) ? 'PIN bersama tidak berlaku lagi untuk ' + u.nama + '. Pakai PIN sendiri.' : 'PIN salah.'); }
       env.resetGagal(kunci);
     }
 
@@ -682,7 +712,8 @@ var Core = (function () {
         if (jarak > Number(set.radiusMeter || 150)) catatan.push((ev.tipe === 'masuk' ? 'masuk' : 'pulang') + ' di luar lokasi (' + jarak + ' m)');
       } else if (ev.lat == null) catatan.push((ev.tipe === 'masuk' ? 'masuk' : 'pulang') + ' tanpa lokasi');
       var fotoRef = '';
-      if (ev.foto) fotoRef = env.simpanFoto(ev.foto, tglKey(waktu) + '_' + u.nama + '_' + ev.tipe + '_' + ev.sesiId);
+      if (ev.fotoRef) fotoRef = ev.fotoRef; // sudah disimpan oleh siapkanFoto
+      else if (ev.foto) fotoRef = env.simpanFoto(ev.foto, tglKey(waktu) + '_' + u.nama + '_' + ev.tipe + '_' + ev.sesiId);
       var ada = db.all('Absensi').filter(function (a) { return String(a.id) === String(ev.sesiId); })[0];
       var unit = ev.unit || (ctx.peran === 'perangkat' ? ctx.unit : String(u.unit).split(',')[0]);
       if (ev.tipe === 'masuk') {
@@ -742,6 +773,7 @@ var Core = (function () {
       daftarLogin: function (req) {
         var peran = (req.data || {}).peran;
         if (['pegawai', 'manajer', 'pengawas'].indexOf(peran) < 0) gagal('Peran tidak dikenal.');
+        cekKode(req.data);
         return {
           pengguna: db.all('Pengguna').filter(function (u) { return u.peran === peran && bool(u.aktif); })
             .map(bersihPengguna).sort(function (a, b) { return a.nama.localeCompare(b.nama); })
@@ -750,6 +782,7 @@ var Core = (function () {
       login: function (req) {
         var d = req.data || {};
         if (['pegawai', 'manajer', 'pengawas'].indexOf(d.peran) < 0) gagal('Peran tidak dikenal.');
+        cekKode(d);
         if (!d.userId && d.peran !== 'pegawai') { /* aplikasi versi lama: PIN bersama dulu, baru pilih nama */
           var kunci = 'login:' + d.peran + ':*';
           if (env.batasCoba(kunci) >= 5) gagal('Terlalu banyak PIN salah. Coba lagi 5 menit lagi.');
@@ -759,14 +792,14 @@ var Core = (function () {
         }
         var u = pengguna(d.userId);
         if (!u || u.peran !== d.peran || !bool(u.aktif)) gagal('Nama tidak ditemukan.');
-        cekPin(u, d.pin, 'login:' + d.peran + ':' + u.id);
+        cekPin(u, d.pin, 'login:' + d.peran + ':' + u.id, idHp(d.hp));
         catatLog(u.nama, 'masuk aplikasi', { peran: d.peran, perangkat: d.perangkat || '' });
-        return { token: tokenPengguna(u, sesiBaru(u, d.perangkat)), user: bersihPengguna(u), buatPin: u.peran === 'manajer' && !u.pinHash };
+        return { token: tokenPengguna(u, sesiBaru(u, d.perangkat, d.hp)), user: bersihPengguna(u), buatPin: u.peran === 'manajer' && !u.pinHash };
       },
       /* Setiap orang mengganti PIN-nya sendiri */
       pinSaya: function (req) {
         var ctx = cekAuth(req, ['pegawai', 'manajer', 'pengawas']), d = req.data || {}, u = ctx.user;
-        cekPin(u, d.pinLama, 'login:' + u.peran + ':' + u.id);
+        cekPin(u, d.pinLama, 'login:' + u.peran + ':' + u.id, idHp(ctx.sesi.hp || ctx.sesi.id));
         if (!pinValid(d.pinBaru)) gagal('PIN baru harus 6 angka.');
         if (d.pinBaru === d.pinLama) gagal('PIN baru harus berbeda dari PIN lama.');
         u.pinHash = hashPin(env.salt, u.id, d.pinBaru);
@@ -794,8 +827,8 @@ var Core = (function () {
       },
       awal: function (req) {
         var ctx = cekAuth(req);
-        tutupOtomatis();
-        var hasil = { jadwal: jadwal(), pengaturan: pengaturan(), versi: VERSI, waktuServer: iso(env.now()) };
+        tutupOtomatis(); pesanDeret(ctx);
+        var hasil = { jadwal: jadwal(), pengaturan: pengaturanUntuk(ctx), versi: VERSI, waktuServer: iso(env.now()) };
         if (ctx.peran === 'perangkat') {
           hasil.perangkat = { id: ctx.perangkat.id, nama: ctx.perangkat.nama, unit: ctx.unit };
           hasil.roster = rosterUnit(ctx.unit, ctx.perangkat.id);
@@ -816,12 +849,13 @@ var Core = (function () {
         tutupOtomatis();
         var events = req.data.events || [];
         ukurJam(events, req.data.kirim);
-        var hasil = events.map(function (ev) {
-          try { return TIPE_KASIR.indexOf(ev.tipe) >= 0 ? prosesKasir(ev, ctx) : prosesAbsen(ev, ctx); } catch (e) {
-            if (e instanceof GalatPengguna) return { id: ev.id, ok: false, tolak: true, pesan: e.pesan };
-            return { id: ev.id, ok: false, pesan: String(e && e.message || e) };
-          }
+        var hasil = [], nota = [], kirimNota = function () { if (nota.length) { hasil = hasil.concat(prosesJualBanyak(nota, ctx)); nota = []; } };
+        events.forEach(function (ev) {
+          if (ev.tipe === 'jual') return nota.push(ev);
+          kirimNota();
+          try { hasil.push(TIPE_KASIR.indexOf(ev.tipe) >= 0 ? prosesKasir(ev, ctx) : prosesAbsen(ev, ctx)); } catch (e) { hasil.push(galatEv(ev, e)); }
         });
+        kirimNota();
         if (events.some(function (ev) { return TIPE_KASIR.indexOf(ev.tipe) >= 0; })) naikRev();
         return { hasil: hasil, waktuServer: env.now().getTime() };
       },
@@ -844,6 +878,17 @@ var Core = (function () {
         return {
           sesi: absenDalamRentang(d.dari, d.sampai).map(barisAbsen),
           pengguna: db.all('Pengguna').map(bersihPengguna)
+        };
+      },
+      /* Pegawai hanya melihat jam dan bisyarohnya sendiri */
+      jamSaya: function (req) {
+        var ctx = cekAuth(req, ['pegawai', 'manajer']), d = req.data || {}, mulai = keDate(d.dari).getTime(), akhir = keDate(d.sampai).getTime();
+        if (!(akhir > mulai) || akhir - mulai > 100 * 86400000) gagal('Periode tidak valid.');
+        var s = absenDalamRentang(d.dari, d.sampai).filter(function (a) { return String(a.userId) === String(ctx.user.id); }), per = {};
+        db.all('Bisyaroh').forEach(function (b) { per[b.id] = b; });
+        return {
+          sesi: s.map(barisAbsen).sort(function (a, b) { return a.masuk < b.masuk ? 1 : -1; }), menit: menitGabung(s),
+          bisyaroh: db.all('BisyarohRincian').filter(function (r) { return String(r.userId) === String(ctx.user.id) && per[r.bisyarohId]; }).map(function (r) { var b = per[r.bisyarohId]; return { dari: iso(b.dari), sampai: iso(b.sampai), nominal: num(r.nominal), menit: num(r.menit), status: r.status, dibayarPada: r.dibayarPada ? iso(r.dibayarPada) : '' }; }).sort(function (a, b) { return a.dari < b.dari ? 1 : -1; }).slice(0, 12)
         };
       },
       foto: function (req) {
@@ -903,13 +948,14 @@ var Core = (function () {
         var riwayat = db.all('Bisyaroh').map(function (b) {
           return { id: b.id, dari: iso(b.dari), sampai: iso(b.sampai), totalLaba: Number(b.totalLaba), posGaji: Number(b.posGaji), dibuatOleh: b.dibuatOleh, dibuat: iso(b.dibuat) };
         }).sort(function (a, b) { return a.dari < b.dari ? 1 : -1; });
-        return { pegawai: pegawai, manajer: manajer, pengaturan: pengaturan(), riwayat: riwayat };
+        return { pegawai: pegawai, manajer: manajer, pengaturan: pengaturanUntuk({ peran: '' }), riwayat: riwayat };
       },
       bisyarohSimpan: function (req) {
         var ctx = cekAuth(req, ['manajer']);
         var d = req.data || {};
         var mulai = keDate(d.dari).getTime(), akhir = keDate(d.sampai).getTime();
         if (!(akhir > mulai)) gagal('Periode tidak valid.');
+        if (tglKey(akhir - 1) > tglKey(env.now())) gagal('Periode ini belum selesai. Simpan bisyaroh pada hari terakhirnya atau sesudahnya, supaya semua labanya ikut terhitung.');
         var sama = db.all('Bisyaroh').filter(function (b) { return keDate(b.dari).getTime() < akhir && keDate(b.sampai).getTime() > mulai; })[0];
         if (sama) gagal('Bisyaroh periode ini sudah disimpan oleh ' + sama.dibuatOleh + '. Buka di Riwayat, lalu hapus dulu bila perlu dihitung ulang.');
         var data = aksi.bisyarohData(req);
@@ -924,18 +970,19 @@ var Core = (function () {
         };
         var h = hitungBisyaroh(inp);
         var id = env.uid();
+        inp.beku = true; buku.bekukan(tglKey(mulai), tglKey(akhir - 1)); // laba periode ini tidak berubah lagi
         db.add('Bisyaroh', {
           id: id, dari: iso(d.dari), sampai: iso(d.sampai), totalLaba: h.totalLaba, posGaji: h.posGaji,
           posOperasional: h.posOperasional, posSaving: h.posSaving, posPegawai: h.posPegawai, posManajer: h.posManajer,
           sisa: h.sisa, inputJson: JSON.stringify(inp), dibuatOleh: ctx.user.nama, dibuat: iso(env.now())
         });
-        h.rincian.forEach(function (r) {
-          db.add('BisyarohRincian', {
+        tambahBanyak('BisyarohRincian', h.rincian.map(function (r) {
+          return {
             id: env.uid(), bisyarohId: id, userId: r.userId, nama: r.nama, peran: r.peran, menit: r.menit,
             tambahanJam: r.tambahanJam, nominal: r.nominal, status: 'belum', metode: '', dibayarPada: ''
-          });
-        });
-        catatLog(ctx.user.nama, 'simpan bisyaroh', { id: id, totalLaba: h.totalLaba, dibagi: h.dibagi });
+          };
+        }));
+        naikRev(); catatLog(ctx.user.nama, 'simpan bisyaroh', { id: id, totalLaba: h.totalLaba, dibagi: h.dibagi });
         return { id: id };
       },
       bisyarohDetail: function (req) {
@@ -973,7 +1020,7 @@ var Core = (function () {
         if (db.all('BisyarohRincian').some(function (x) { return String(x.bisyarohId) === id && x.status === 'dibayar'; })) gagal('Sudah ada yang dibayar, jadi perhitungan ini dikunci. Batalkan tanda bayarnya dulu bila memang salah.');
         db.setAll('Bisyaroh', db.all('Bisyaroh').filter(function (x) { return String(x.id) !== id; }));
         db.setAll('BisyarohRincian', db.all('BisyarohRincian').filter(function (x) { return String(x.bisyarohId) !== id; }));
-        catatLog(ctx.user.nama, 'hapus perhitungan bisyaroh', { id: id, totalLaba: b.totalLaba });
+        naikRev(); catatLog(ctx.user.nama, 'hapus perhitungan bisyaroh', { id: id, totalLaba: b.totalLaba });
         return { ok: true };
       },
 
@@ -1018,8 +1065,7 @@ var Core = (function () {
 
       /* ---------- Pengaturan ---------- */
       pengaturan: function (req) {
-        cekAuth(req, ['manajer', 'pengawas']);
-        return { pengaturan: pengaturan(), jadwal: jadwal() };
+        return { pengaturan: pengaturanUntuk(cekAuth(req, ['manajer', 'pengawas'])), jadwal: jadwal() };
       },
       pengaturanSimpan: function (req) {
         var ctx = cekAuth(req, ['manajer']);
@@ -1036,6 +1082,8 @@ var Core = (function () {
           if (p.diskonMaksPersen > 100) gagal('Batas diskon paling besar 100%.');
           p.qrisIsi = String(p.qrisIsi || '').trim();
           if (p.qrisIsi && !bacaQris(p.qrisIsi)) gagal('Isi kode QRIS tidak valid. Salin seluruh teksnya, diawali 000201.');
+          p.kodeUsaha = rapiKode(p.kodeUsaha); if (p.kodeUsaha && (p.kodeUsaha.length < 4 || p.kodeUsaha.length > 12)) gagal('Kode usaha 4 sampai 12 huruf atau angka.');
+          p.waLaporan = String(p.waLaporan || '').replace(/\D/g, '').replace(/^0/, '62'); if (p.waLaporan && !/^\d{9,15}$/.test(p.waLaporan)) gagal('Nomor WhatsApp tujuan laporan tidak valid.');
           if (p.persenPegawai > 100) gagal('Persen pegawai maksimal 100%.');
           db.setAll('Pengaturan', Object.keys(p).map(function (k) { return { kunci: k, nilai: p[k] }; }));
         }
@@ -1107,7 +1155,11 @@ var Core = (function () {
     function batasArsip() { return awalHari(env.now()).getTime() - HARI_ARSIP * 86400000; }
     /* Nomor perubahan data kasir: HP yang datanya masih sama tidak perlu mengunduh ulang */
     function naikRev() { env.setProp('REV', String((Number(env.prop('REV')) || 0) + 1)); }
-    function cariId(tabel, id) { return db.all(tabel).filter(function (x) { return String(x.id) === String(id); })[0]; }
+    function cariId(tabel, id) { return db.satu ? db.satu(tabel, id) : db.all(tabel).filter(function (x) { return String(x.id) === String(id); })[0]; }
+    /* Banyak baris diubah dalam satu kali tulis. daftar: [{ id, ubah }] */
+    function ubahBanyak(t, daftar) { if (!daftar.length) return; if (db.updateMany) db.updateMany(t, daftar); else daftar.forEach(function (x) { db.update(t, x.id, x.ubah); }); }
+    /* Hanya baris yang kolomnya berisi salah satu id; tabel besar tidak dibaca seluruhnya */
+    function barisMilik(t, kolom, ids) { return db.milik ? db.milik(t, kolom, ids) : db.all(t).filter(function (x) { return ids[x[kolom]]; }); }
     function tambahBanyak(t, rows) { if (!rows.length) return; if (db.addMany) db.addMany(t, rows); else rows.forEach(function (r) { db.add(t, r); }); }
     function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
     function stokDari(b) { return b.stok === '' || b.stok === null || b.stok === undefined ? null : num(b.stok); }
@@ -1148,7 +1200,7 @@ var Core = (function () {
       trx.forEach(function (t) { ada[t.id] = true; });
       if (trx.length) {
         var lihat = {};
-        baca('TransaksiItem').forEach(function (i) {
+        (arsip ? baca('TransaksiItem') : barisMilik('TransaksiItem', 'transaksiId', ada)).forEach(function (i) {
           if (!ada[i.transaksiId] || lihat[i.id]) return;
           lihat[i.id] = true;
           var baris = { refId: String(i.refId || ''), kode: String(i.kode || ''), nama: String(i.nama), jenis: i.jenis, unit: i.unit, jumlah: num(i.jumlah), harga: num(i.harga), subtotal: num(i.subtotal), diskon: num(i.diskon) };
@@ -1158,7 +1210,7 @@ var Core = (function () {
         db.all('Retur').forEach(function (r) { if (ada[r.transaksiId]) (retur[r.transaksiId] = retur[r.transaksiId] || []).push({ id: String(r.id), no: num(r.no), jumlah: num(r.jumlah), nilai: num(r.nilai), metode: r.metode, waktu: iso(r.waktu), oleh: r.oleh, alasan: r.alasan || '' }); });
         db.all('BayarBon').forEach(function (b) { if (ada[b.transaksiId] && b.status !== 'batal') (cicil[b.transaksiId] = cicil[b.transaksiId] || []).push({ id: String(b.id), waktu: iso(b.waktu), jumlah: num(b.jumlah), metode: b.metode, oleh: b.oleh }); });
       }
-      return trx.map(function (t) { var n = barisNota(t, per[t.id]); n.retur = retur[t.id] || []; n.bayarBon = cicil[t.id] || []; return n; });
+      return trx.map(function (t) { var n = barisNota(t, per[t.id]); n.retur = retur[t.id] || []; n.bayarBon = cicil[t.id] || []; if (modal) n.diterima = t.diterima ? iso(t.diterima) : ''; return n; });
     }
     /* Nota sejak waktu tertentu; arsip hanya dibaca bila periodenya memang lama */
     function notaSejak(dari, saring, modal) {
@@ -1188,28 +1240,34 @@ var Core = (function () {
     function barisKas(k) {
       return {
         id: k.id, tanggal: String(k.tanggal), tempat: k.tempat, modalAwal: num(k.modalAwal), dibukaOleh: k.dibukaOleh || '', dibukaPada: k.dibukaPada ? iso(k.dibukaPada) : '',
-        tunaiSistem: num(k.tunaiSistem), qrisSistem: num(k.qrisSistem), tunaiFisik: num(k.tunaiFisik), selisih: num(k.selisih), setorBri: num(k.setorBri), sisaKas: num(k.sisaKas),
+        tunaiSistem: num(k.tunaiSistem), qrisSistem: num(k.qrisSistem), tunaiFisik: num(k.tunaiFisik), selisih: num(k.selisih), setorBri: num(k.setorBri), sisaKas: num(k.sisaKas), setorKe: k.setorKe === 'TUNAI' ? 'TUNAI' : 'BRI',
         status: k.status, catatan: k.catatan || '', ditutupOleh: k.ditutupOleh || '', ditutupPada: k.ditutupPada ? iso(k.ditutupPada) : ''
       };
     }
 
-    /* Mengubah stok sekaligus mencatat mutasinya. perubahan: [{ barangId, jumlah, laku }] */
-    function mutasikan(perubahan, info) {
-      var per = {}, baris = [], semua = {};
+    /* Mengubah stok sekaligus mencatat mutasinya. perubahan: [{ barangId, jumlah, laku, lewat }]
+       lewat = barangnya sudah ikut hitung fisik, jadi stoknya tidak diubah lagi */
+    function mutasikan(perubahan, info, patchLain) { mutasikanBanyak([{ perubahan: perubahan, info: info }], patchLain); }
+    function mutasikanBanyak(daftar, patchLain) {
+      var baris = [], semua = {}, patch = {};
       db.all('Barang').forEach(function (b) { semua[b.id] = b; });
-      perubahan.forEach(function (p) { if (semua[p.barangId]) { var o = per[p.barangId] = per[p.barangId] || { jumlah: 0, laku: 0 }; o.jumlah += p.jumlah; o.laku += p.laku || 0; } });
-      Object.keys(per).forEach(function (id) {
-        var b = semua[id], stok = stokDari(b), patch = {};
-        /* Penjualan sebelum hitung fisik terakhir sudah termasuk dalam hasil hitungan */
-        var lewat = b.opnamePada && keDate(info.waktu).getTime() < keDate(b.opnamePada).getTime();
-        if (stok !== null && !lewat) { stok += per[id].jumlah; patch.stok = stok; }
-        if (per[id].laku) patch.laku = Math.max(0, num(b.laku) + per[id].laku);
-        baris.push({
-          id: info.refId ? info.refId + ':' + info.jenis + ':' + id : env.uid(), waktu: info.waktu, barangId: id, nama: b.nama, jenis: info.jenis, jumlah: per[id].jumlah,
-          stokSetelah: stok === null ? '' : stok, refId: info.refId || '', oleh: info.oleh, catatan: lewat ? 'sebelum hitung fisik, stok tidak diubah' : info.catatan || ''
+      daftar.forEach(function (d) {
+        var per = {}, info = d.info;
+        d.perubahan.forEach(function (p) { if (semua[p.barangId]) { var o = per[p.barangId] = per[p.barangId] || { jumlah: 0, laku: 0 }; o.jumlah += p.jumlah; o.laku += p.laku || 0; if (p.lewat) o.lewat = true; } });
+        Object.keys(per).forEach(function (id) {
+          var b = semua[id], stok = stokDari(b), ubah = patch[id] = patch[id] || {};
+          /* Penjualan sebelum hitung fisik terakhir sudah termasuk dalam hasil hitungan */
+          var lewat = per[id].lewat || (b.opnamePada && keDate(info.waktu).getTime() < keDate(b.opnamePada).getTime());
+          if (stok !== null && !lewat) { stok += per[id].jumlah; b.stok = ubah.stok = stok; }
+          if (per[id].laku) b.laku = ubah.laku = Math.max(0, num(b.laku) + per[id].laku);
+          baris.push({
+            id: info.refId ? info.refId + ':' + info.jenis + ':' + id : env.uid(), waktu: info.waktu, barangId: id, nama: b.nama, jenis: info.jenis, jumlah: per[id].jumlah,
+            stokSetelah: stok === null ? '' : stok, refId: info.refId || '', oleh: info.oleh, catatan: lewat ? 'sebelum hitung fisik, stok tidak diubah' : info.catatan || '', modal: b.hargaBeli === undefined ? '' : b.hargaBeli
+          });
         });
-        if (Object.keys(patch).length) db.update('Barang', id, patch);
       });
+      Object.keys(patchLain || {}).forEach(function (id) { var p = patch[id] = patch[id] || {}; Object.keys(patchLain[id]).forEach(function (k) { p[k] = patchLain[id][k]; }); });
+      ubahBanyak('Barang', Object.keys(patch).filter(function (id) { return Object.keys(patch[id]).length; }).map(function (id) { return { id: id, ubah: patch[id] }; }));
       tambahBanyak('MutasiStok', baris);
     }
 
@@ -1220,11 +1278,12 @@ var Core = (function () {
         stokSudah = db.all('MutasiStok').some(function (m) { return String(m.refId) === String(trx.id) && m.jenis === 'jual'; });
       }
       tambahBanyak('TransaksiItem', items.filter(function (i) { return !sudah[i.id]; }));
-      if (!stokSudah) mutasikan(items.filter(function (i) { return i.jenis === 'barang'; }).map(function (i) { return { barangId: i.refId, jumlah: -i.jumlah, laku: i.jumlah }; }), { waktu: trx.waktu, jenis: 'jual', refId: trx.id, oleh: trx.kasirNama });
+      if (!stokSudah) mutasikan(itemJual(items), { waktu: trx.waktu, jenis: 'jual', refId: trx.id, oleh: trx.kasirNama });
       db.update('Transaksi', trx.id, { status: 'sah' });
     }
 
-    function prosesJual(ev, ctx, u) {
+    /* Memeriksa satu nota. Mengembalikan { hasil } bila sudah ada, atau { trx, items, lanjutan } untuk disimpan */
+    function siapkanJual(ev, ctx, u) {
       var n = ev.nota || {}, id = String(n.id || ''), now = env.now();
       if (!id || !UNIT_TEMPAT[n.tempat]) gagal('Nota tidak lengkap.');
       if (tempatBoleh(ctx).indexOf(n.tempat) < 0) gagal('Bukan kasir unit ini.');
@@ -1233,8 +1292,7 @@ var Core = (function () {
       var waktu = keDate(n.waktu);
       if (isNaN(waktu.getTime())) gagal('Waktu nota tidak valid.');
       var ada = cariId('Transaksi', id);
-      if (ada && ada.status !== 'proses') return { id: ev.id, ok: true, pesan: 'sudah tercatat' };
-      if (!ada && waktu.getTime() < batasArsip() + 86400000 && cariId('ArsipTransaksi', id)) return { id: ev.id, ok: true, pesan: 'sudah tercatat' };
+      if ((ada && ada.status !== 'proses') || (!ada && waktu.getTime() < batasArsip() + 86400000 && cariId('ArsipTransaksi', id))) return { hasil: { id: ev.id, ok: true, pesan: 'sudah tercatat' } };
 
       var barang = {}, layanan = {}, tanda = [], total = 0;
       db.all('Barang').forEach(function (b) { barang[b.id] = b; });
@@ -1278,10 +1336,31 @@ var Core = (function () {
         kembali: n.metode === 'Tunai' ? Math.max(0, (num(n.bayar) || total) - total) : 0, status: 'proses', lunasPada: '', lunasMetode: '', lunasOleh: '', alasanBatal: '', dibatalkanOleh: '', dibatalkanPada: '',
         perangkat: ev.perangkat || '', versiApp: ev.versi || '', catatan: tanda.join('; '), diterima: iso(now), kembaliMetode: '', diperiksa: ''
       };
-      if (!ada) db.add('Transaksi', trx);
-      simpanRincian(trx, items, !!ada);
-      return { id: ev.id, ok: true };
+      return { trx: trx, items: items, lanjutan: !!ada };
     }
+    function galatEv(ev, e) { return e instanceof GalatPengguna ? { id: ev.id, ok: false, tolak: true, pesan: e.pesan } : { id: ev.id, ok: false, pesan: String(e && e.message || e) }; }
+    /* Nota yang datang bersamaan ditulis sekaligus. Status 'proses' baru menjadi 'sah' setelah semua rinciannya masuk,
+       jadi bila terputus di tengah, kiriman ulang melengkapinya. */
+    function prosesJualBanyak(evs, ctx) {
+      var baru = [], sudah = {}, hasil = evs.map(function (ev) {
+        try {
+          var id = String((ev.nota || {}).id || ''); if (sudah[id]) return { id: ev.id, ok: true, pesan: 'sudah tercatat' };
+          var s = siapkanJual(ev, ctx, pelaku(ev, ctx)); if (s.hasil) return s.hasil;
+          sudah[id] = true;
+          if (s.lanjutan) simpanRincian(s.trx, s.items, true); else baru.push(s);
+          return { id: ev.id, ok: true };
+        } catch (e) { return galatEv(ev, e); }
+      });
+      if (!baru.length) return hasil;
+      try {
+        tambahBanyak('Transaksi', baru.map(function (s) { return s.trx; }));
+        tambahBanyak('TransaksiItem', baru.reduce(function (a, s) { return a.concat(s.items); }, []));
+        mutasikanBanyak(baru.map(function (s) { return { perubahan: itemJual(s.items), info: { waktu: s.trx.waktu, jenis: 'jual', refId: s.trx.id, oleh: s.trx.kasirNama } }; }));
+        ubahBanyak('Transaksi', baru.map(function (s) { return { id: s.trx.id, ubah: { status: 'sah' } }; }));
+      } catch (e) { var kena = {}; baru.forEach(function (s) { kena[s.trx.id] = true; }); return evs.map(function (ev, n) { return kena[(ev.nota || {}).id] ? galatEv(ev, e) : hasil[n]; }); }
+      return hasil;
+    }
+    function itemJual(items) { return items.filter(function (i) { return i.jenis === 'barang'; }).map(function (i) { return { barangId: i.refId, jumlah: -i.jumlah, laku: i.jumlah }; }); }
 
     function samaWaktu(a, b) { return !!a && Math.abs(keDate(a).getTime() - keDate(b).getTime()) < 1500; }
     function notaKasir(id, ctx) {
@@ -1291,12 +1370,15 @@ var Core = (function () {
       if (tempatBoleh(ctx).indexOf(t.tempat) < 0) gagal('Nota ini milik unit lain.');
       return t;
     }
-    function prosesKasir(ev, ctx) {
-      var u = pengguna(ev.userId), now = iso(env.now()), manajer, t;
+    function pelaku(ev, ctx) {
+      var u = pengguna(ev.userId);
       if (!u) gagal('Pengguna tidak dikenal.');
       if (ctx.peran !== 'perangkat' && String(ctx.user.id) !== String(u.id) && !titipan(ev, ctx)) gagal('Tidak boleh mencatat atas nama orang lain.');
       if (ctx.peran === 'perangkat' && u.peran === 'pegawai' && String(u.unit).split(',').indexOf(ctx.unit) < 0) gagal(u.nama + ' bukan pegawai unit ini.');
-      if (ev.tipe === 'jual') return prosesJual(ev, ctx, u);
+      return u;
+    }
+    function prosesKasir(ev, ctx) {
+      var u = pelaku(ev, ctx), now = iso(env.now()), manajer, t;
       /* HP unit tidak membawa bukti login manajer, jadi hak manajer hanya dari akun manajer */
       manajer = ctx.peran === 'manajer' && (!titipan(ev, ctx) || u.peran === 'manajer');
       var waktu = keDate(ev.waktu);
@@ -1388,7 +1470,7 @@ var Core = (function () {
         if (kk.status === 'batal') return { id: ev.id, ok: true };
         if (kk.refId) gagal('Catatan ini dibuat manajer. Batalkan dari menu Belanja atau Kas.');
         if (!manajer && (String(kk.userId) !== String(u.id) || kk.tanggal !== tglKey(waktu))) gagal('Hanya pencatatnya di hari yang sama, atau manajer.');
-        db.update('KasKeluar', kk.id, { status: 'batal' });
+        db.update('KasKeluar', kk.id, { status: 'batal', dibatalkanPada: now });
         catatLog(u.nama, 'batalkan uang keluar', { nama: kk.untuk, jumlah: kk.jumlah });
         return { id: ev.id, ok: true };
       }
@@ -1406,7 +1488,8 @@ var Core = (function () {
         var uk = bulatUang(ev.jumlah, 'Jumlah uang keluar'), untuk = String(ev.untuk || '').trim().slice(0, 120);
         if (!(uk > 0)) gagal('Isi jumlah uang keluar.');
         if (untuk.length < 3) gagal('Tulis uangnya untuk apa.');
-        db.add('KasKeluar', { id: ev.id, tanggal: ev.tanggal, tempat: ev.tempat, waktu: iso(waktu), jumlah: uk, untuk: untuk, oleh: u.nama, userId: u.id, status: 'sah' });
+        if (k && k.status === 'tutup' && waktu.getTime() > keDate(k.ditutupPada).getTime()) gagal('Kas ' + UNIT_JAGA[ev.tempat] + ' sudah ditutup. Minta manajer membuka lagi kasnya, lalu kirim ulang.');
+        db.add('KasKeluar', { diterima: now, id: ev.id, tanggal: ev.tanggal, tempat: ev.tempat, waktu: iso(waktu), jumlah: uk, untuk: untuk, oleh: u.nama, userId: u.id, status: 'sah' });
         catatLog(u.nama, 'uang keluar dari laci', { nama: untuk, tempat: UNIT_JAGA[ev.tempat], jumlah: uk });
         return { id: ev.id, ok: true };
       }
@@ -1426,10 +1509,10 @@ var Core = (function () {
         if (k && k.status === 'tutup' && !manajer) gagal('Kas hari itu sudah ditutup oleh ' + k.ditutupOleh + '.');
         var fisik = bulatUang(ev.tunaiFisik, 'Uang fisik'), setor = bulatUang(ev.setorBri || 0, 'Setoran'), sistem = bulatUang(ev.tunaiSistem, 'Uang menurut aplikasi');
         if (setor > fisik) gagal('Setoran lebih besar dari uang di laci.');
-        var isi = { tunaiSistem: sistem, qrisSistem: num(ev.qrisSistem), tunaiFisik: fisik, selisih: fisik - sistem, setorBri: setor, sisaKas: fisik - setor, status: 'tutup', catatan: String(ev.catatan || '').slice(0, 200), ditutupOleh: u.nama, ditutupPada: iso(waktu), diubah: now };
+        var isi = { tunaiSistem: sistem, qrisSistem: num(ev.qrisSistem), tunaiFisik: fisik, selisih: fisik - sistem, setorBri: setor, setorKe: ev.setorKe === 'TUNAI' ? 'TUNAI' : 'BRI', sisaKas: fisik - setor, status: 'tutup', catatan: String(ev.catatan || '').slice(0, 200), ditutupOleh: u.nama, ditutupPada: iso(waktu), diubah: now };
         if (!k) { isi.id = id; isi.tanggal = ev.tanggal; isi.tempat = ev.tempat; isi.modalAwal = num(ev.modalAwal); isi.dibukaOleh = u.nama; isi.dibukaPada = iso(waktu); db.add('KasHarian', isi); }
         else db.update('KasHarian', id, isi);
-        catatLog(u.nama, 'tutup kas', { nama: UNIT_JAGA[ev.tempat] + ' ' + ev.tanggal, fisik: fisik, sistem: sistem, selisih: fisik - sistem, setorBri: setor });
+        catatLog(u.nama, 'tutup kas', { nama: UNIT_JAGA[ev.tempat] + ' ' + ev.tanggal, fisik: fisik, sistem: sistem, selisih: fisik - sistem, disetor: setor, ke: isi.setorKe === 'TUNAI' ? 'manajer' : 'BRI' });
         return { id: ev.id, ok: true };
       }
       gagal('Jenis data tidak dikenal.');
@@ -1457,6 +1540,19 @@ var Core = (function () {
       return { id: id, versi: versi };
     }
 
+    /* Tiap HP yang melayani Bakaran mendapat deret nomor antrean sendiri, diberikan saat HP memuat data awal.
+       HP yang 7 hari tidak dipakai melepas deretnya. */
+    function kunciHp(ctx) { return ctx.peran === 'perangkat' ? 'd' + ctx.perangkat.id : 's' + (ctx.sesi.hp || ctx.sesi.id); }
+    function petaDeret() { try { return JSON.parse(env.prop('DERET_ANTREAN') || '{}'); } catch (e) { return {}; } }
+    function deretAntrean(ctx) { var x = petaDeret()[kunciHp(ctx)]; return x ? x[0] : 8; }
+    function pesanDeret(ctx) {
+      if (tempatBoleh(ctx).indexOf('BK') < 0 || ctx.peran === 'pengawas') return;
+      var p = petaDeret(), k = kunciHp(ctx), t = tglKey(env.now()), batas = tglKey(env.now().getTime() - 7 * 86400000), pakai = {}, n = 0;
+      if (p[k] && p[k][1] === t) return;
+      Object.keys(p).forEach(function (x) { if (x !== k && p[x][1] < batas) delete p[x]; else if (x !== k) pakai[p[x][0]] = true; });
+      if (p[k] && !pakai[p[k][0]]) n = p[k][0]; else { if (ctx.peran === 'manajer') n = 1; while (pakai[n] && n < 7) n++; }
+      p[k] = [n, t]; env.setProp('DERET_ANTREAN', JSON.stringify(p));
+    }
     /* Data yang dibutuhkan HP untuk berjualan tanpa internet */
     function kasirData(req) {
       var ctx = cekAuth(req), tempat = tempatBoleh(ctx), lengkap = ctx.peran === 'manajer' || ctx.peran === 'pengawas';
@@ -1466,17 +1562,24 @@ var Core = (function () {
       var hariIni = awalHari(env.now()).getTime(), mulai = hariIni, sisa = {}, terakhir = {};
       var kas = db.all('KasHarian').filter(function (k) { return tempat.indexOf(k.tempat) >= 0; });
       kas.forEach(function (k) {
-        if (k.status === 'tutup' && (!terakhir[k.tempat] || String(k.tanggal) > terakhir[k.tempat])) { terakhir[k.tempat] = String(k.tanggal); sisa[k.tempat] = num(k.sisaKas); }
+        if (k.status === 'tutup' && (!terakhir[k.tempat] || String(k.tanggal) > String(terakhir[k.tempat].tanggal))) { terakhir[k.tempat] = k; }
         /* Kas lama yang lupa ditutup: ikutkan notanya agar masih bisa ditutup */
         var t = keDate(k.tanggal + 'T00:00:00+07:00').getTime();
         if (k.status === 'buka' && t >= hariIni - 14 * 86400000) mulai = Math.min(mulai, t);
       });
+      /* Sisa kas ditambah uang dari nota yang dibuat setelah kas ditutup */
+      var semuaTrx = db.all('Transaksi').filter(function (t) { return t.status !== 'proses'; });
+      Object.keys(terakhir).forEach(function (x) {
+        var k = terakhir[x], w = k.ditutupPada ? keDate(k.ditutupPada).getTime() : 0, hari = String(k.tanggal), kena = function (v) { return v && keDate(v).getTime() > w && tglKey(v) === hari; };
+        var susul = w ? semuaTrx.filter(function (t) { return t.tempat === x && (kena(t.waktu) || kena(t.lunasPada) || kena(t.dibatalkanPada)); }) : [];
+        sisa[x] = num(k.sisaKas) + (susul.length ? hitungKas(denganItem(susul), x, hari, [], k.ditutupPada).tunaiSesudah : 0);
+      });
       /* Nota lama yang hari ini ada uang berpindah (cicilan atau retur) */
       var berubah = {}, mulaiKey = tglKey(mulai);
       db.all('BayarBon').concat(db.all('Retur')).forEach(function (x) { if (keDate(x.waktu).getTime() >= mulai) berubah[x.transaksiId] = true; });
-      var batasPeriksa = hariIni - 31 * 86400000, dicek = lengkap && db.all('Transaksi').filter(function (t) { return !t.diperiksa && keDate(t.waktu).getTime() >= batasPeriksa; });
+      var batasPeriksa = hariIni - 31 * 86400000, dicek = lengkap && semuaTrx.filter(function (t) { return !t.diperiksa && keDate(t.waktu).getTime() >= batasPeriksa; });
       var adaRetur = {}; if (lengkap) db.all('Retur').forEach(function (x) { adaRetur[x.transaksiId] = [x]; });
-      var trx = db.all('Transaksi').filter(function (t) {
+      var trx = semuaTrx.filter(function (t) {
         if (tempat.indexOf(t.tempat) < 0) return false;
         return keDate(t.waktu).getTime() >= mulai || (t.metode === 'Belum' && t.status !== 'batal' && (!t.lunasPada || keDate(t.lunasPada).getTime() >= mulai)) || (t.dibatalkanPada && keDate(t.dibatalkanPada).getTime() >= mulai) || berubah[t.id];
       });
@@ -1488,7 +1591,7 @@ var Core = (function () {
         perluPeriksa: lengkap ? dicek.filter(function (t) { return perluPeriksa({ status: t.status, catatan: t.catatan, retur: adaRetur[t.id] }); }).length : 0,
         keluar: db.all('KasKeluar').filter(function (k) { return tempat.indexOf(k.tempat) >= 0 && String(k.tanggal) >= mulaiKey; }).map(barisKeluar),
         ajuan: db.all('BarangMasuk').filter(function (x) { return x.status === 'menunggu' && (lengkap || ctx.peran === 'perangkat' || String(x.userId) === String(ctx.user.id)); }).map(function (x) { return { id: String(x.id), waktu: iso(x.waktu), barangId: String(x.barangId), nama: x.nama, jumlah: num(x.jumlah), catatan: x.catatan || '', oleh: x.oleh, userId: String(x.userId), status: x.status }; }), sisaTerakhir: sisa,
-        kas: kas.filter(function (k) { return keDate(k.tanggal + 'T00:00:00+07:00').getTime() >= mulai; }).map(barisKas)
+        kas: kas.filter(function (k) { return keDate(k.tanggal + 'T00:00:00+07:00').getTime() >= mulai; }).map(barisKas), deret: tempat.indexOf('BK') >= 0 ? deretAntrean(ctx) : 0
       };
     }
     function barisKeluar(k) { return { id: String(k.id), tanggal: String(k.tanggal), tempat: k.tempat, waktu: iso(k.waktu), jumlah: num(k.jumlah), untuk: k.untuk, oleh: k.oleh, userId: String(k.userId), status: k.status, refId: String(k.refId || '') }; }
@@ -1499,7 +1602,8 @@ var Core = (function () {
     }
     function notaDiperiksa(req) {
       var ctx = cekAuth(req, ['manajer']), ids = (req.data || {}).ids || [];
-      ids.slice(0, 200).forEach(function (id) { if (cariId('Transaksi', id)) db.update('Transaksi', id, { diperiksa: ctx.user.nama }); });
+      var ada = {}; db.all('Transaksi').forEach(function (t) { ada[t.id] = true; });
+      ubahBanyak('Transaksi', ids.slice(0, 200).filter(function (id) { return ada[id]; }).map(function (id) { return { id: id, ubah: { diperiksa: ctx.user.nama } }; }));
       naikRev(); return { ok: true };
     }
     /* Uang QRIS menurut aplikasi dibandingkan dengan yang benar-benar masuk menurut GoPay Merchant atau BRI */
@@ -1532,13 +1636,16 @@ var Core = (function () {
       naikRev(); return { ok: true };
     }
     /* Salinan seluruh data untuk disimpan di luar akun Google. Tanpa PIN, kunci, dan gambar. */
+    var TABEL_WAKTU = { Transaksi: 'waktu', TransaksiItem: 'waktu', Retur: 'waktu', BayarBon: 'waktu', KasKeluar: 'waktu', MutasiStok: 'waktu', Absensi: 'masuk', Log: 'waktu', BarangMasuk: 'waktu' };
     function cadangan(req) {
-      var ctx = cekAuth(req, ['manajer']), h = {};
-      ['Pengguna', 'Absensi', 'Jadwal', 'Pengaturan', 'Bisyaroh', 'BisyarohRincian', 'Barang', 'Layanan', 'Transaksi', 'TransaksiItem', 'Retur', 'BayarBon', 'KasHarian', 'KasKeluar', 'MutasiStok', 'BarangMasuk', 'CocokQris', 'ArsipTransaksi', 'ArsipTransaksiItem'].concat(Buku.TABEL_BUKU).forEach(function (t) {
-        h[t] = db.all(t); if (t === 'Pengguna') h[t].forEach(function (u) { delete u.pinHash; });
+      var ctx = cekAuth(req, ['manajer']), h = {}, bulan = String((req.data || {}).bulan || '');
+      if (bulan && !/^\d{4}-\d{2}$/.test(bulan)) gagal('Bulan tidak valid.');
+      ['Pengguna', 'Absensi', 'Jadwal', 'Pengaturan', 'Bisyaroh', 'BisyarohRincian', 'Barang', 'Layanan', 'Transaksi', 'TransaksiItem', 'Retur', 'BayarBon', 'KasHarian', 'KasKeluar', 'MutasiStok', 'BarangMasuk', 'CocokQris', 'Log', 'ArsipTransaksi', 'ArsipTransaksiItem', 'ArsipMutasiStok'].concat(Buku.TABEL_BUKU).forEach(function (t) {
+        var k = TABEL_WAKTU[t.replace(/^Arsip/, '')], d = db.all(t); if (bulan && k) d = d.filter(function (x) { return x[k] && tglKey(x[k]).slice(0, 7) === bulan; });
+        h[t] = d; if (t === 'Pengguna') d.forEach(function (u) { delete u.pinHash; });
       });
-      catatLog(ctx.user.nama, 'unduh cadangan', {});
-      return { versi: VERSI, dibuat: iso(env.now()), tabel: h };
+      catatLog(ctx.user.nama, 'unduh cadangan', { nama: bulan || 'semua' });
+      return { versi: VERSI, dibuat: iso(env.now()), bulan: bulan, tabel: h };
     }
     function daftarNota(req) {
       cekAuth(req, ['manajer', 'pengawas']);
@@ -1547,19 +1654,23 @@ var Core = (function () {
     }
     /* Riwayat kas per hari. Angka tutup kas dibandingkan dengan nota terbaru, sebab nota offline atau pembatalan bisa menyusul. */
     function daftarKas(req) {
-      cekAuth(req, ['manajer', 'pengawas']);
-      var d = req.data || {}, dari = String(d.dari), sampai = String(d.sampai), hari = {};
+      cekAuth(req, ['manajer', 'pengawas']); var d = req.data || {};
+      return { hari: hariKas(String(d.dari), String(d.sampai)).hari };
+    }
+    function hariKas(dari, sampai) {
+      var hari = {};
       var masuk = function (w) { var k = tglKey(w); return k >= dari && k <= sampai; };
       var gerak = {}; db.all('BayarBon').concat(db.all('Retur')).forEach(function (x) { if (masuk(x.waktu)) gerak[x.transaksiId] = true; });
-      var nota = notaSejak(keDate(dari + 'T00:00:00+07:00').getTime(), function (t) { return masuk(t.waktu) || (t.lunasPada && masuk(t.lunasPada)) || (t.dibatalkanPada && masuk(t.dibatalkanPada)) || gerak[t.id]; });
+      var nota = notaSejak(keDate(dari + 'T00:00:00+07:00').getTime(), function (t) { return t.status !== 'proses' && (masuk(t.waktu) || (t.lunasPada && masuk(t.lunasPada)) || (t.dibatalkanPada && masuk(t.dibatalkanPada)) || gerak[t.id]); }, true);
       var keluar = db.all('KasKeluar').filter(function (k) { return String(k.tanggal) >= dari && String(k.tanggal) <= sampai; }).map(barisKeluar);
       nota.forEach(function (n) { [n.waktu].concat(uangNota(n).map(function (x) { return x.w; })).forEach(function (w) { if (w && masuk(w)) hari[n.tempat + '_' + tglKey(w)] = null; }); });
       keluar.forEach(function (k) { hari[k.tempat + '_' + k.tanggal] = null; });
       db.all('KasHarian').forEach(function (k) { if (String(k.tanggal) >= dari && String(k.tanggal) <= sampai) hari[k.id] = barisKas(k); });
       return {
-        hari: Object.keys(hari).map(function (id) {
-          var p = id.split('_'), h = hitungKas(nota, p[0], p[1], keluar);
-          return { id: id, tempat: p[0], tanggal: p[1], kas: hari[id], hitung: h };
+        nota: nota, keluar: keluar, hari: Object.keys(hari).map(function (id) {
+          var p = id.split('_'), k = hari[id], h = hitungKas(nota, p[0], p[1], keluar, k && k.status === 'tutup' ? k.ditutupPada : '');
+          if (k && k.status === 'tutup') { k.selisihCatat = k.selisih; k.selisih = selisihKas(k, h); } // selisih menurut catatan terbaru
+          return { id: id, tempat: p[0], tanggal: p[1], kas: k, hitung: h };
         }).sort(function (a, b) { return a.tanggal === b.tanggal ? (a.tempat < b.tempat ? 1 : -1) : a.tanggal < b.tanggal ? 1 : -1; })
       };
     }
@@ -1612,6 +1723,21 @@ var Core = (function () {
       catatLog(ctx.user.nama, 'tambah barang', { nama: nama, kode: baru.kode, hargaBeli: baru.hargaBeli, hargaJual: baru.hargaJual });
       return { id: baru.id };
     }
+    /* Mengisi harga yang kosong untuk banyak barang sekaligus */
+    function barangLengkapi(req) {
+      var ctx = cekAuth(req, ['manajer']), semua = {}, ubah = [], d = ((req.data || {}).baris || []).slice(0, 400), now = iso(env.now()); db.all('Barang').forEach(function (b) { semua[b.id] = b; });
+      d.forEach(function (x) {
+        var b = semua[x.id], p = {}; if (!b) gagal('Barang tidak ditemukan.');
+        if (x.hargaBeli !== undefined && x.hargaBeli !== '') { p.hargaBeli = teksAngka(x.hargaBeli, 'Harga beli ' + b.nama); if (b.perluCek === 'harga beli kosong') p.perluCek = ''; }
+        if (x.hargaJual !== undefined && x.hargaJual !== '') { p.hargaJual = teksAngka(x.hargaJual, 'Harga jual ' + b.nama); if (!(p.hargaJual > 0)) gagal('Harga jual ' + b.nama + ' harus lebih dari 0.'); if (!bool(b.aktif) && !(num(b.hargaJual) > 0) && !/^\(TANPA NAMA/.test(b.nama)) p.aktif = true; }
+        if (x.benar) p.perluCek = '';
+        if (Object.keys(p).length) { p.diubah = now; ubah.push({ id: b.id, ubah: p }); }
+      });
+      if (!ubah.length) gagal('Belum ada yang diisi.');
+      ubahBanyak('Barang', ubah);
+      catatLog(ctx.user.nama, 'lengkapi harga barang', { nama: ubah.length + ' barang', barang: ubah.slice(0, 60).map(function (x) { return semua[x.id].nama + ': beli ' + (x.ubah.hargaBeli === undefined ? '-' : x.ubah.hargaBeli) + ', jual ' + (x.ubah.hargaJual === undefined ? '-' : x.ubah.hargaJual); }) });
+      return { jumlah: ubah.length };
+    }
     function layananSimpan(req) {
       var ctx = cekAuth(req, ['manajer']), d = req.data || {}, semua = db.all('Layanan');
       var nama = String(d.nama || '').trim().replace(/\s+/g, ' ');
@@ -1656,11 +1782,12 @@ var Core = (function () {
         if (!semua[d.barangId]) gagal('Barang tidak ditemukan.');
         if (d.jumlah === '' || !(j >= 0) || j !== Math.floor(j)) gagal('Jumlah ' + semua[d.barangId].nama + ' harus angka bulat.');
       });
-      daftar.forEach(function (d) {
+      var ubah = {}; daftar.forEach(function (d) {
         var b = semua[d.barangId], lama = stokDari(b), j = Number(d.jumlah);
-        db.update('Barang', b.id, { stok: j, opnamePada: now });
-        baris.push({ id: env.uid(), waktu: now, barangId: b.id, nama: b.nama, jenis: 'opname', jumlah: lama === null ? j : j - lama, stokSetelah: j, refId: '', oleh: ctx.user.nama, catatan: lama === null ? 'hitungan pertama' : 'menurut aplikasi ' + lama });
+        b.stok = j; ubah[b.id] = { stok: j, opnamePada: now };
+        baris.push({ id: env.uid(), waktu: now, barangId: b.id, nama: b.nama, jenis: 'opname', jumlah: lama === null ? j : j - lama, stokSetelah: j, refId: '', oleh: ctx.user.nama, catatan: lama === null ? 'hitungan pertama' : 'menurut aplikasi ' + lama, modal: b.hargaBeli === undefined ? '' : b.hargaBeli });
       });
+      ubahBanyak('Barang', Object.keys(ubah).map(function (id) { return { id: id, ubah: ubah[id] }; }));
       tambahBanyak('MutasiStok', baris);
       catatLog(ctx.user.nama, 'hitung fisik stok', { nama: baris.length + ' barang' });
       return { ok: true, jumlah: baris.length };
@@ -1674,10 +1801,10 @@ var Core = (function () {
     }
     aksi.notaPeriksa = notaPeriksa; aksi.notaDiperiksa = notaDiperiksa; aksi.qrisDaftar = qrisDaftar; aksi.qrisSimpan = qrisSimpan; aksi.masukPutuskan = masukPutuskan; aksi.cadangan = cadangan;
     aksi.kasirData = kasirData; aksi.nota = daftarNota; aksi.kasDaftar = daftarKas; aksi.kasBukaLagi = kasBukaLagi;
-    aksi.fotoBarang = fotoBarang; aksi.fotoBarangSimpan = fotoBarangSimpan; aksi.barangSimpan = barangSimpan; aksi.layananSimpan = layananSimpan; aksi.stokCatat = stokCatat; aksi.stokOpname = stokOpname; aksi.stokRiwayat = stokRiwayat;
+    aksi.fotoBarang = fotoBarang; aksi.fotoBarangSimpan = fotoBarangSimpan; aksi.barangSimpan = barangSimpan; aksi.barangLengkapi = barangLengkapi; aksi.layananSimpan = layananSimpan; aksi.stokCatat = stokCatat; aksi.stokOpname = stokOpname; aksi.stokRiwayat = stokRiwayat;
 
     /* Rilis 3: belanja, kas, laba-rugi, laporan, baca nota AI (buku.js) */
-    var buku = Buku.pasang({ env: env, gagal: gagal, iso: iso, bool: bool, cekAuth: cekAuth, cariId: cariId, tambahBanyak: tambahBanyak, bulatUang: bulatUang, stokDari: stokDari, mutasikan: mutasikan, notaSejak: notaSejak, batasArsip: batasArsip, naikRev: naikRev, catatLog: catatLog, barangSimpan: barangSimpan, pengaturan: pengaturan });
+    var buku = Buku.pasang({ env: env, gagal: gagal, iso: iso, bool: bool, cekAuth: cekAuth, cariId: cariId, tambahBanyak: tambahBanyak, bulatUang: bulatUang, stokDari: stokDari, mutasikan: mutasikan, ubahBanyak: ubahBanyak, hariKas: hariKas, notaSejak: notaSejak, batasArsip: batasArsip, naikRev: naikRev, catatLog: catatLog, barangSimpan: barangSimpan, pengaturan: pengaturan });
     Object.keys(buku.aksi).forEach(function (k) { aksi[k] = buku.aksi[k]; });
 
     function rosterUnit(unit, perangkatId) {
@@ -1687,10 +1814,30 @@ var Core = (function () {
         .sort(function (a, b) { return a.nama.localeCompare(b.nama); });
     }
 
-    var AKSI_KASIR = ['fotoBarangSimpan', 'barangSimpan', 'layananSimpan', 'stokCatat', 'stokOpname', 'kasBukaLagi'];
-    var AKSI_SEKALI = AKSI_KASIR.concat(['koreksiAbsen', 'bisyarohSimpan', 'bisyarohBayar', 'penggunaSimpan', 'masukPutuskan', 'qrisSimpan', 'belanjaSimpan', 'belanjaLunas', 'belanjaBatal', 'kasSimpan', 'kasBatal', 'keluarGolongkan']);
+    var AKSI_KASIR = ['fotoBarangSimpan', 'barangSimpan', 'barangLengkapi', 'layananSimpan', 'stokCatat', 'stokOpname', 'kasBukaLagi'];
+    var AKSI_SEKALI = AKSI_KASIR.concat(['koreksiAbsen', 'bisyarohSimpan', 'bisyarohBayar', 'penggunaSimpan', 'masukPutuskan', 'qrisSimpan', 'belanjaSimpan', 'belanjaLunas', 'belanjaBatal', 'kasSimpan', 'kasBatal', 'keluarGolongkan', 'keluarCocokkan']);
+    /* Menyimpan foto ke Drive memakan beberapa detik, jadi dikerjakan sebelum masuk antrean server.
+       fotoRef hanya boleh diisi di sini: kiriman dari HP dibuang supaya orang tidak bisa menunjuk berkas Drive lain. */
+    function siapkanFoto(req) {
+      if (!req || typeof req !== 'object') return; delete req.fotoRef;
+      var d = req.data || {}, ev = Array.isArray(d.events) ? d.events : []; ev.forEach(function (e) { if (e) delete e.fotoRef; });
+      try {
+        if (req.action === 'sync' && ev.some(function (e) { return e && e.foto; })) {
+          var ctx = cekAuth(req, ['pegawai', 'manajer', 'perangkat']), nama = {}, absen = {}; db.all('Pengguna').forEach(function (u) { nama[u.id] = u.nama; }); db.all('Absensi').forEach(function (a) { absen[a.id] = a; });
+          ev.forEach(function (e) {
+            if (!e || !e.foto || (e.tipe !== 'masuk' && e.tipe !== 'pulang') || !nama[e.userId]) return;
+            if (ctx.peran !== 'perangkat' && String(ctx.user.id) !== String(e.userId) && !titipan(e, ctx)) return;
+            var a = absen[e.sesiId], lama = a && (e.tipe === 'masuk' ? a.fotoMasuk : a.fotoPulang); // kiriman ulang: fotonya sudah ada
+            e.fotoRef = lama || env.simpanFoto(e.foto, tglKey(e.waktu) + '_' + nama[e.userId] + '_' + e.tipe + '_' + e.sesiId); delete e.foto;
+          });
+        } else if (req.action === 'belanjaSimpan' && (d.foto || []).length) {
+          cekAuth(req, ['manajer']); if (cariId('Pembelian', d.id)) return;
+          req.fotoRef = d.foto.slice(0, 8).filter(function (f) { return /^data:image\/(jpeg|png|webp);base64,/.test(f); }).map(function (f, n) { return env.simpanFoto(f, 'Nota ' + String(d.tanggal) + ' ' + String(d.toko || 'belanja').slice(0, 60) + ' ' + (n + 1), 'Foto Nota'); });
+        }
+      } catch (e) { /* ditangani lagi, dengan pesan yang benar, saat aksinya dijalankan */ }
+    }
     return {
-      arsipkan: arsipkan, simpanNeraca: buku.simpanNeraca,
+      siapkanFoto: siapkanFoto, arsipkan: arsipkan, simpanNeraca: buku.simpanNeraca,
       jalankan: function (req) {
         var fn = aksi[req && req.action];
         if (!fn) return { ok: false, pesan: 'Aksi tidak dikenal: ' + (req && req.action) };
@@ -1763,6 +1910,6 @@ var Core = (function () {
     UNIT_TEMPAT: UNIT_TEMPAT, METODE: METODE, LAYANAN_AWAL: LAYANAN_AWAL, bacaTingkat: bacaTingkat, hargaLayanan: hargaLayanan,
     normBarcode: normBarcode, cariKode: cariKode, nomorNota: nomorNota, kunciNama: kunciNama, bonTerbuka: bonTerbuka,
     perasPin: perasPin, batasPulang: batasPulang, menitGabung: menitGabung, sesiTabrakan: sesiTabrakan, sisaBon: sisaBon, nilaiBersih: nilaiBersih, sudahRetur: sudahRetur, nilaiRetur: nilaiRetur, uangDiterima: uangDiterima, uangNota: uangNota, perluPeriksa: perluPeriksa, bagiCicilan: bagiCicilan,
-    hitungKas: hitungKas, terapkanKejadian: terapkanKejadian
+    hitungKas: hitungKas, selisihKas: selisihKas, seharusnyaKas: seharusnyaKas, antreanBerikut: antreanBerikut, terapkanKejadian: terapkanKejadian
   };
 })();
