@@ -6,7 +6,7 @@
  * ===================================================================== */
 var Demo = (function () {
   'use strict';
-  var KUNCI = 'bo_demo_db_v3';
+  var KUNCI = 'bo_demo_db_v4';
   var data;
 
   function simpan() {
@@ -104,6 +104,11 @@ var Demo = (function () {
     ["ATK0066","","MIKA COVER PUTIH","PRINT","Bahan Printing","Lembar",0]
   ];
 
+  /* Mode demo tidak menghubungi AI: jawabannya selalu nota contoh ini */
+  var NOTA_DEMO = { terbaca: true, toko: 'Grosir Contoh', tanggal: '', total: 166000, potongan: 0, jumlahBaris: 5, jumlahPcs: 0, caraBayar: 'tunai', catatan: 'Mode demo: isi nota ini contoh, bukan hasil membaca foto Anda.', baris: [
+    { nama: 'INDOMIE GEPREK', jumlah: 1, satuan: 'DUS', harga: 118000, subtotal: 118000, kode: 'MRT0216', isi: 40, jenis: 'stok', unit: 'MART' }, { nama: 'GOLDA LATTE', jumlah: 6, satuan: 'PCS', harga: 3000, subtotal: 18000, kode: '', isi: 1, jenis: 'stok', unit: 'MART' },
+    { nama: 'KERIPIK PEDAS 10RB', jumlah: 1, satuan: 'RTG', harga: 8000, subtotal: 8000, kode: '', isi: 10, jenis: 'stok', unit: 'MART' }, { nama: 'SOSIS BAKAR JUMBO', jumlah: 1, satuan: 'PAK', harga: 17000, subtotal: 17000, kode: '', isi: 1, jenis: 'bahan', unit: 'BAKAR' }, { nama: 'PLASTIK KRESEK', jumlah: 1, satuan: 'PAK', harga: 5000, subtotal: 5000, kode: '', isi: 1, jenis: 'biaya', unit: 'BERSAMA', kategori: 'Kemasan' }] };
+
   function benih() {
     var salt = 'demo-garam';
     data = { tabel: {}, props: {}, foto: {}, gagal: {}, salt: salt, secret: 'demo-rahasia' };
@@ -146,10 +151,23 @@ var Demo = (function () {
         });
       });
     }
-    benihKasir(now, rnd);
+    benihKasir(now, rnd); benihBuku(now);
     simpan();
   }
 
+  /* Belanja dan pengeluaran contoh */
+  function benihBuku(now) {
+    var t = data.tabel, tgl = function (h) { return Core.tglKey(new Date(now.getTime() - h * 86400000)); }, w = function (h) { return new Date(tgl(h) + 'T12:00:00+07:00').toISOString(); };
+    data.props.GEMINI_API_KEY = 'demo-demo-demo-demo-demo'; t.Pembelian = []; t.PembelianItem = []; t.AliasNota = []; t.NeracaBulan = []; t.Kas = [];
+    [['Agen Sosis Contoh', 9, 'BAKAR', 'bahan', 'Sosis dan bumbu', 42000, 'TUNAI'], ['Toko Kertas Contoh', 6, 'PRINT', 'bahan', 'Kertas HVS A4', 98000, 'BRI'], ['Agen Sosis Contoh', 2, 'BAKAR', 'bahan', 'Sosis bakar', 38000, 'UTANG']].forEach(function (x, n) {
+      var id = 'demo-beli' + n, u = x[6] === 'UTANG';
+      t.Pembelian.push({ id: id, tanggal: tgl(x[1]), waktu: w(x[1]), toko: x[0], total: x[5], potongan: 0, akun: x[6], foto: '', sumber: 'manual', catatan: '', oleh: 'Manajer A', status: 'sah', lunasPada: u ? '' : w(x[1]), lunasAkun: u ? '' : x[6], alasanBatal: '', dibatalkanOleh: '', dibuat: w(x[1]) });
+      t.PembelianItem.push({ id: id + '-1', pembelianId: id, tanggal: tgl(x[1]), namaNota: x[4], barangId: '', nama: x[4], unit: x[2], jenis: x[3], kategori: '', jumlah: 1, isi: 1, satuan: '', subtotal: x[5], nilai: x[5], masuk: 1, modal: x[5], hargaBeliLama: '', hargaJualLama: 0, hargaJualBaru: 0 });
+    });
+    [['sesuai', 13, '', '', 'BRI', '', 2400000, 'Saldo awal Rekening BRI'], ['sesuai', 13, '', '', 'TUNAI', '', 600000, 'Saldo awal Tunai manajer'], ['biaya', 8, 'BERSAMA', '', 'BRI', 'Listrik', 50000, 'Token listrik'], ['biaya', 4, 'MART', '', 'TUNAI', 'Kemasan', 18000, 'Plastik kresek'], ['pinjam', 5, 'BAKAR', 'MART', '', '', 50000, 'Bakaran pinjam Mart']].forEach(function (x, n) {
+      t.Kas.push({ id: 'demo-kas' + n, tanggal: tgl(x[1]), waktu: w(x[1]), jenis: x[0], unit: x[2], unitLawan: x[3], akun: x[4], akunLawan: '', kategori: x[5], jumlah: x[6], keterangan: x[7], refId: '', oleh: 'Manajer A', userId: 'mgr1', status: 'sah', dibatalkanOleh: '' });
+    });
+  }
   /* Transaksi, bon, dan kas contoh 14 hari terakhir */
   function benihKasir(now, rnd) {
     var t = data.tabel;
@@ -226,6 +244,7 @@ var Demo = (function () {
         g.n++; g.sampai = Date.now() + 300000; data.gagal[k] = g;
       },
       resetGagal: function (k) { delete data.gagal[k]; },
+      ai: function () { return { kode: 200, teks: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(NOTA_DEMO) }] } }] }) }; },
       prop: function (k) { return data.props[k]; },
       setProp: function (k, v) { data.props[k] = v; }
     };
