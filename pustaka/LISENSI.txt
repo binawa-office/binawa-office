@@ -1,0 +1,4 @@
+zxing.js   : @zxing/library 0.21.3, lisensi MIT (lihat github.com/zxing-js/library)
+leaflet.*  : Leaflet 1.9.4, lisensi BSD-2-Clause (leafletjs.com)
+qrcode.js  : qrcode-generator, Kazuhiko Arase, lisensi MIT
+Peta: data OpenStreetMap contributors.

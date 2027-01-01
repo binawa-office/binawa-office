@@ -275,6 +275,19 @@
     if (setelah) setelah(l.querySelector('.lembar'));
     return l;
   }
+  /* Pustaka besar baru dimuat saat dipakai; berkasnya ikut tersimpan di HP oleh sw.js */
+  var PUSTAKA = { zxing: 'ZXing', qrcode: 'qrcode', leaflet: 'L' }, pustakaJanji = {};
+  function muatPustaka(nama) {
+    if (window[PUSTAKA[nama]]) return Promise.resolve();
+    if (!pustakaJanji[nama]) pustakaJanji[nama] = new Promise(function (ok, gagal) {
+      if (nama === 'leaflet') { var c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'pustaka/leaflet.css'; document.head.appendChild(c); }
+      var s = document.createElement('script'); s.src = 'pustaka/' + nama + '.js';
+      s.onload = function () { if (window[PUSTAKA[nama]]) ok(); else s.onerror(); };
+      s.onerror = function () { pustakaJanji[nama] = null; s.remove(); gagal(new Error('Pustaka ' + nama + ' tidak termuat')); };
+      document.head.appendChild(s);
+    });
+    return pustakaJanji[nama];
+  }
   function tutupLembar() { var l = document.getElementById('latar'); if (l) l.remove(); }
   function konfirmasi(judul, pesan, label, bahaya) {
     return new Promise(function (ok) {
@@ -904,7 +917,7 @@
             '<div class="t2">' + esc(namaUnit(a.unit)) + (a.catatan ? ' · ' + esc(a.catatan) : '') + (a.alasanKoreksi ? ' · koreksi: ' + esc(a.alasanKoreksi) + ' (' + esc(a.dikoreksiOleh) + ')' : '') + '</div>' +
             '<div class="baris" style="flex-wrap:wrap;gap:6px;margin-top:6px">' + lbl.join('') + '</div></div>' +
             '<div class="baris" style="gap:6px">' + (a.fotoMasuk ? '<button class="tombol kecil garis" ' + act('fm_' + a.id, function () { lihatFoto(a, 'masuk'); }) + '>' + ik('gambar') + '</button>' : '') +
-            (man && a.status !== 'batal' ? '<button class="tombol kecil kedua" ' + act('k_' + a.id, function () { formKoreksi(a, d.pengguna); }) + '>' + ik('edit') + '</button>' : '') + '</div></div>';
+            (man && a.status !== 'batal' ? '<button class="tombol kecil kedua" ' + act('k_' + a.id, function () { formKoreksi(a, d.pengguna); }) + ' aria-label="Koreksi">' + ik('edit') + '</button>' : '') + '</div></div>';
         }).join('') + '</div>';
       });
       if (!sesi.length) html += '<div class="kartu kosong">Tidak ada sesi.</div>';
@@ -1258,27 +1271,56 @@
 
   LAYAR.lokasi = function () {
     return apiU('pengaturan').then(function (d) {
-      var p = d.pengaturan, ada = p.lokasiLat !== '' && p.lokasiLng !== '';
+      var p = d.pengaturan, ada = p.lokasiLat !== '' && p.lokasiLng !== '' && !isNaN(Number(p.lokasiLat));
+      var titik = ada ? { lat: Number(p.lokasiLat), lng: Number(p.lokasiLng) } : null;
       return {
         judul: 'Lokasi absen', kembali: true,
-        html: '<div class="kartu"><div class="baris"><div class="ikon-bulat">' + ik3('lokasi') + '</div><div><div class="tebal">' + (ada ? 'Titik BINAWA sudah diatur' : 'Belum diatur') + '</div><div class="redup kecil">' + (ada ? esc(p.lokasiLat) + ', ' + esc(p.lokasiLng) : 'Absen dicatat tanpa pengecekan jarak.') + '</div></div></div>' +
-          (ada ? '<a class="tombol kecil garis" style="margin-top:12px" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + encodeURIComponent(p.lokasiLat + ',' + p.lokasiLng) + '">' + ik('lokasi') + 'Lihat di peta</a>' : '') + '</div>' +
-          '<div class="kartu"><h2>Atur titik</h2><p class="redup kecil" style="margin-top:-6px">Berdirilah di BINAWA, lalu ketuk tombol di bawah.</p><button class="tombol penuh" id="pakaiLok">' + ik('lokasi') + 'Pakai lokasi HP ini</button>' +
+        html: '<div class="kartu"><div class="baris"><div class="ikon-bulat">' + ik3('lokasi') + '</div><div><div class="tebal">' + (ada ? 'Titik BINAWA sudah diatur' : 'Belum diatur') + '</div><div class="redup kecil">' + (ada ? titik.lat + ', ' + titik.lng : 'Absen dicatat tanpa pengecekan jarak.') + '</div></div></div>' +
+          (ada ? '<a class="tombol kecil garis" style="margin-top:12px" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + encodeURIComponent(titik.lat + ',' + titik.lng) + '">' + ik('lokasi') + 'Lihat di Google Maps</a>' : '') + '</div>' +
+          '<div class="kartu"><h2>Pilih titik sendiri</h2><p class="redup kecil" style="margin-top:-6px">Geser dan perbesar peta, lalu ketuk letak BINAWA. Anda tidak perlu sedang berada di sana.</p>' +
+          '<div class="peta" id="peta"><div class="peta-kosong">Memuat peta…</div></div>' +
+          '<div class="medan"><label>Atau tempel koordinat / tautan Google Maps</label><input class="input" id="titikTeks" autocomplete="off" placeholder="mis. -7.050123, 110.440456" value="' + (ada ? titik.lat + ', ' + titik.lng : '') + '"></div>' +
+          '<p class="redup kecil">Di Google Maps, tekan lama letak BINAWA. Koordinatnya muncul di kotak pencarian dan bisa disalin.</p>' +
           '<div class="medan"><label>Radius yang dianggap "di lokasi"</label><div class="baris"><input class="input angka" id="radius" inputmode="numeric" value="' + esc(p.radiusMeter) + '"><span class="redup">meter</span></div></div>' +
           '<p class="redup kecil">Absen di luar radius tetap diterima, tetapi diberi tanda "di luar lokasi" di rekap.</p>' +
-          '<button class="tombol kedua penuh" id="simpanRadius">Simpan radius</button>' +
+          '<button class="tombol penuh besar" id="simpanTitik">' + ik('cek') + 'Simpan lokasi</button>' +
+          '<button class="tombol garis penuh" style="margin-top:8px" id="pakaiLok">' + ik('lokasi') + 'Isi dari lokasi HP ini</button>' +
           (ada ? '<button class="tombol garis penuh" style="margin-top:8px" id="hapusLok">Matikan pengecekan lokasi</button>' : '') + '</div>',
         setelah: function () {
-          var simpanLok = function (patch) { return apiU('pengaturanSimpan', { pengaturan: patch }).then(function (r) { S.cache.pengaturan = r.pengaturan; simpanCache(); toast('Tersimpan.'); render(); }).catch(function (e) { toast(e.pesan, true); }); };
-          document.getElementById('pakaiLok').onclick = function () {
-            if (!navigator.geolocation) return toast('HP tidak mendukung lokasi.', true);
-            this.disabled = true; this.textContent = 'Mencari lokasi…';
-            navigator.geolocation.getCurrentPosition(function (pos) {
-              simpanLok({ lokasiLat: pos.coords.latitude.toFixed(6), lokasiLng: pos.coords.longitude.toFixed(6) });
-            }, function () { toast('Lokasi tidak didapat. Izinkan akses lokasi.', true); render(); }, { enableHighAccuracy: true, timeout: 15000 });
+          var teks = document.getElementById('titikTeks'), rad = document.getElementById('radius'), wadah = document.getElementById('peta'), peta, pin, ling;
+          var simpanLok = function (patch, tombol) { if (tombol) tombol.disabled = true; return apiU('pengaturanSimpan', { pengaturan: patch }).then(function (r) { S.cache.pengaturan = r.pengaturan; simpanCache(); toast('Tersimpan.'); render(); }).catch(function (e) { if (tombol) tombol.disabled = false; toast(e.pesan, true); }); };
+          var gambar = function (geser) {
+            if (!peta || !titik) return;
+            var r = Number(rad.value) || 150;
+            if (!pin) { pin = L.marker(titik, { icon: L.divIcon({ className: 'pin-peta', html: gbr3('lokasi'), iconSize: [44, 44], iconAnchor: [22, 42] }) }).addTo(peta); ling = L.circle(titik, { radius: r, color: '#16a34a', weight: 2, fillOpacity: .15 }).addTo(peta); }
+            pin.setLatLng(titik); ling.setLatLng(titik); ling.setRadius(r);
+            if (geser) peta.setView(titik, Math.max(peta.getZoom(), 17));
           };
-          document.getElementById('simpanRadius').onclick = function () { simpanLok({ radiusMeter: Number(document.getElementById('radius').value) || 150 }); };
-          var h = document.getElementById('hapusLok'); if (h) h.onclick = function () { simpanLok({ lokasiLat: '', lokasiLng: '' }); };
+          var pilih = function (t, geser) { titik = { lat: Number(t.lat.toFixed(6)), lng: Number(t.lng.toFixed(6)) }; teks.value = titik.lat + ', ' + titik.lng; gambar(geser); };
+          teks.oninput = function () { var t = Core.bacaTitik(teks.value); titik = t; if (t) gambar(true); };
+          rad.oninput = function () { gambar(); };
+          document.getElementById('pakaiLok').onclick = function () {
+            var b = this, isi = b.innerHTML;
+            if (!navigator.geolocation) return toast('HP tidak mendukung lokasi.', true);
+            b.disabled = true; b.textContent = 'Mencari lokasi…';
+            navigator.geolocation.getCurrentPosition(function (pos) {
+              b.disabled = false; b.innerHTML = isi; pilih({ lat: pos.coords.latitude, lng: pos.coords.longitude }, true); toast('Titik terisi. Ketuk Simpan lokasi.');
+            }, function () { b.disabled = false; b.innerHTML = isi; toast('Lokasi HP tidak didapat. Pilih titiknya di peta saja.', true); }, { enableHighAccuracy: true, timeout: 15000 });
+          };
+          document.getElementById('simpanTitik').onclick = function () {
+            if (teks.value.trim() && !titik) return toast(/goo\.gl/.test(teks.value) ? 'Tautan pendek tidak bisa dibaca. Salin angka koordinatnya dari Google Maps.' : 'Koordinat belum benar. Contoh: -7.050123, 110.440456', true);
+            if (!titik) return toast('Ketuk letak BINAWA di peta dulu.', true);
+            simpanLok({ lokasiLat: titik.lat, lokasiLng: titik.lng, radiusMeter: Number(rad.value) || 150 }, this);
+          };
+          var h = document.getElementById('hapusLok'); if (h) h.onclick = function () { simpanLok({ lokasiLat: '', lokasiLng: '' }, h); };
+          muatPustaka('leaflet').then(function () {
+            if (!document.body.contains(wadah)) return;
+            wadah.innerHTML = '';
+            peta = L.map(wadah).setView(titik || [-7.1, 110.4], titik ? 17 : 8);
+            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(peta);
+            peta.on('click', function (e) { pilih(e.latlng); });
+            gambar();
+          }).catch(function () { wadah.innerHTML = '<div class="peta-kosong">Peta butuh internet. Koordinat tetap bisa ditempel di bawah.</div>'; });
         }
       };
     });
@@ -1444,7 +1486,7 @@
   var kasirApi = {
     S: S, LAYAR: LAYAR, IK: IK, FMT: FMT, esc: esc, rp: rp, ik: ik, act: act, go: go, kembali: kembali, render: render, toast: toast, lembar: lembar, tutupLembar: tutupLembar,
     konfirmasi: konfirmasi, angka: angka, formatRibuan: formatRibuan, fmtTgl: fmtTgl, fmtJam: fmtJam, uid: uid, muat: muat, simpan: simpan, avatar: avatar, itemMenu: itemMenu, sapaan: sapaan,
-    peran: peran, setel: setel, rentang: rentang, ik3: ik3, gbr3: gbr3, apiU: apiU, apiD: apiD, qTambah: qTambah, qSemua: qSemua, hitungAntrean: hitungAntrean, sinkron: sinkron, onlineSekarang: onlineSekarang, sesiAktif: sesiAktif
+    peran: peran, setel: setel, rentang: rentang, ik3: ik3, gbr3: gbr3, apiU: apiU, apiD: apiD, qTambah: qTambah, qSemua: qSemua, hitungAntrean: hitungAntrean, sinkron: sinkron, onlineSekarang: onlineSekarang, sesiAktif: sesiAktif, muatPustaka: muatPustaka, demo: DEMO
   };
   pasangKasir(kasirApi);
 

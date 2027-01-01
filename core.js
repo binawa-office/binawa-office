@@ -8,7 +8,7 @@
 var Core = (function () {
   'use strict';
 
-  var VERSI = '2.1.0';
+  var VERSI = '2.2.0';
   var TZ_OFFSET_MENIT = 7 * 60; // WIB (UTC+7), Indonesia tidak memakai jam musim panas
   var HARI = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
@@ -36,6 +36,8 @@ var Core = (function () {
 
   var PENGATURAN_AWAL = {
     namaUsaha: 'BINAWA',
+    /* Isi QRIS statis BINAWA (GoPay Merchant, NMID ID1026627014545), dibaca dari gambar cetaknya */
+    qrisIsi: '00020101021126610014COM.GO-JEK.WWW01189360091439161209640210G9161209640303UMI51440014ID.CO.QRIS.WWW0215ID10266270145450303UMI5204581253033605802ID5906Binawa6008SEMARANG61055018562070703A016304773B',
     toleransiMenit: 10,          // terlambat dihitung setelah lewat menit ini
     durasiDefaultJam: 2,         // lupa pulang di luar jadwal: ditutup setelah jam ini
     persenGaji: 60,
@@ -1319,8 +1321,47 @@ var Core = (function () {
     };
   }
 
+  /* ================= QRIS ================= */
+  /* Format EMV: deretan [2 angka tag][2 angka panjang][isi], ditutup CRC16-CCITT di tag 63 */
+  function crc16(t) {
+    var c = 0xFFFF;
+    for (var i = 0; i < t.length; i++) { c ^= t.charCodeAt(i) << 8; for (var j = 0; j < 8; j++) c = c & 0x8000 ? (c << 1 ^ 0x1021) & 0xFFFF : c << 1 & 0xFFFF; }
+    return ('000' + c.toString(16).toUpperCase()).slice(-4);
+  }
+  function bacaQris(isi) {
+    isi = String(isi || '').trim();
+    var tag = [], i = 0;
+    if (isi.length < 20 || crc16(isi.slice(0, -4)) !== isi.slice(-4).toUpperCase()) return null;
+    while (i < isi.length) {
+      var n = Number(isi.substr(i + 2, 2)); if (isNaN(n) || i + 4 + n > isi.length) return null;
+      tag.push([isi.substr(i, 2), isi.substr(i + 4, n)]); i += 4 + n;
+    }
+    return tag;
+  }
+  /* QRIS statis -> QRIS berisi nominal, supaya pembeli tidak mengetik jumlahnya */
+  function qrisNominal(isi, total) {
+    var tag = bacaQris(isi); total = Math.round(Number(total));
+    if (!tag || !(total > 0)) return null;
+    var tlv = function (t, v) { return t + ('0' + v.length).slice(-2) + v; }, hasil = '', sudah = false;
+    tag.forEach(function (x) {
+      if (x[0] === '54' || x[0] === '63') return;
+      if (!sudah && Number(x[0]) > 54) { hasil += tlv('54', String(total)); sudah = true; }
+      hasil += tlv(x[0], x[0] === '01' ? '12' : x[1]);
+    });
+    hasil += '6304';
+    return hasil + crc16(hasil);
+  }
+  /* Titik lokasi dari "lat, lng" atau tautan Google Maps yang panjang */
+  function bacaTitik(teks) {
+    teks = String(teks || '').trim(); try { teks = decodeURIComponent(teks); } catch (e) { /* biarkan */ }
+    var m = teks.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || teks.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)/) || teks.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || teks.match(/^\(?(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\)?$/);
+    if (!m) return null;
+    var a = Number(m[1]), b = Number(m[2]);
+    return Math.abs(a) <= 90 && Math.abs(b) <= 180 && (a || b) ? { lat: a, lng: b } : null;
+  }
+
   return {
-    VERSI: VERSI, HARI: HARI, UNIT_JAGA: UNIT_JAGA, UNIT_LABA: UNIT_LABA,
+    VERSI: VERSI, bacaQris: bacaQris, qrisNominal: qrisNominal, bacaTitik: bacaTitik, HARI: HARI, UNIT_JAGA: UNIT_JAGA, UNIT_LABA: UNIT_LABA,
     JADWAL_AWAL: JADWAL_AWAL, PENGATURAN_AWAL: PENGATURAN_AWAL,
     sha256: sha256, hmac: hmac, hashPin: hashPin, pinValid: pinValid,
     buatToken: buatToken, bacaToken: bacaToken,

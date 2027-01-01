@@ -179,7 +179,8 @@ function pasangKasir(A) {
           (bk ? '' : '<div class="cari-kasir"><span>' + ik('cari') + '</span><input class="input" id="cariBarang" placeholder="Cari nama, kode, atau scan" autocomplete="off" autocapitalize="off" enterkeyhint="search"><button class="tombol kedua" id="bukaKamera" aria-label="Scan dengan kamera">' + ik('scan') + '</button></div>' +
             '<div class="chips" id="chipKat">' + kategori.map(function (k) { return '<button class="chip ' + (saring === k[0] ? 'aktif' : '') + '" data-kat="' + esc(k[0]) + '">' + esc(k[1]) + '</button>'; }).join('') + '</div>') +
           '<div id="etalase"></div>' +
-          '<button class="tombol garis penuh" style="margin-top:12px" ' + act('kLain', formLain) + '>' + ik('plus') + (bk ? 'Menu lain (harga manual)' : 'Barang/layanan lain (harga manual)') + '</button><div style="height:76px"></div><div id="bilahBayar"></div>',
+          '<button class="tombol garis penuh" style="margin-top:12px" ' + act('kLain', formLain) + '>' + ik('plus') + (bk ? 'Menu lain (harga manual)' : 'Barang/layanan lain (harga manual)') + '</button>' +
+          (manajer() ? '<div class="grid2" style="margin-top:10px"><button class="tombol kedua" ' + act('kBaru', function () { if (bk) formLayanan(null, 'BAKAR'); else formBarang(null); }) + '>' + ik('plus') + (bk ? 'Menu baru' : 'Barang baru') + '</button><button class="tombol garis" ' + act('kHarga', function () { go('barang'); }) + '>' + ik('pensil') + 'Ubah harga</button></div>' : '') + '<div style="height:76px"></div><div id="bilahBayar"></div>',
         setelah: function () { pasangKasirLayar(t); }
       };
     });
@@ -293,23 +294,58 @@ function pasangKasir(A) {
     else if (e.key.length === 1) buf += e.key;
   });
 
+  /* Pembaca bawaan Chrome Android dipakai bila ada; selain itu (iPhone, laptop, HP lama) memakai pustaka ZXing */
+  function buatPembaca() {
+    var FORMAT = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39'];
+    var zxing = function () {
+      return A.muatPustaka('zxing').then(function () {
+        var Z = window.ZXing, h = new Map(), F = Z.BarcodeFormat, baca = new Z.MultiFormatReader(), kv = document.createElement('canvas'), putaran = 0;
+        h.set(Z.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39]); h.set(Z.DecodeHintType.TRY_HARDER, true);
+        baca.setHints(h);
+        return function (vid) {
+          if (!vid.videoWidth) return Promise.resolve('');
+          /* Bergantian: bagian tengah (barcode kecil) dan gambar penuh */
+          var tengah = putaran++ % 2 === 0, w = vid.videoWidth * (tengah ? .7 : 1), t = vid.videoHeight * (tengah ? .5 : 1), sk = Math.min(1, 1000 / w);
+          kv.width = Math.round(w * sk); kv.height = Math.round(t * sk);
+          kv.getContext('2d').drawImage(vid, (vid.videoWidth - w) / 2, (vid.videoHeight - t) / 2, w, t, 0, 0, kv.width, kv.height);
+          try { return Promise.resolve(baca.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(kv)))).getText()); } catch (e) { return Promise.resolve(''); }
+        };
+      });
+    };
+    if (!('BarcodeDetector' in window)) return zxing();
+    return Promise.resolve().then(function () { return window.BarcodeDetector.getSupportedFormats(); }).then(function (ada) {
+      var f = FORMAT.filter(function (x) { return ada.indexOf(x) >= 0; });
+      if (f.indexOf('ean_13') < 0) return zxing();
+      var det = new window.BarcodeDetector({ formats: f }), cadangan = null;
+      return function (vid) {
+        if (cadangan) return cadangan.then(function (z) { return z(vid); });
+        if (vid.readyState < 2) return Promise.resolve('');
+        return det.detect(vid).then(function (r) { return r[0] ? r[0].rawValue : ''; }, function () { cadangan = zxing(); return ''; });
+      };
+    }).catch(zxing);
+  }
   function pindaiKamera(hasil, terus) {
-    if (!('BarcodeDetector' in window) || !navigator.mediaDevices) return toast('Scan kamera hanya jalan di Chrome Android. Pakai alat scanner atau ketik kodenya.', true);
-    var aliran, jalan = true, akhir = '', waktuAkhir = 0, vid;
-    lembar('<h3>Arahkan ke barcode</h3><video id="vidScan" playsinline muted style="width:100%;border-radius:16px;background:#000;aspect-ratio:4/3;object-fit:cover"></video><button class="tombol garis penuh" style="margin-top:12px" id="tutupScan">Selesai</button>', function (el) { vid = el.querySelector('#vidScan'); el.querySelector('#tutupScan').onclick = berhenti; });
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('Peramban ini tidak bisa membuka kamera. Buka aplikasi lewat Chrome, atau ketik kodenya.', true);
+    var aliran, jalan = true, akhir = '', waktuAkhir = 0, vid, info;
+    lembar('<h3>Arahkan ke barcode</h3><video id="vidScan" playsinline muted autoplay></video><p class="redup kecil" id="infoScan" style="text-align:center">Membuka kamera…</p><button class="tombol garis penuh" id="tutupScan">Selesai</button>', function (el) { vid = el.querySelector('#vidScan'); info = el.querySelector('#infoScan'); el.querySelector('#tutupScan').onclick = berhenti; });
     function berhenti() { jalan = false; if (aliran) aliran.getTracks().forEach(function (t) { t.stop(); }); if (document.body.contains(vid)) A.tutupLembar(); }
-    var det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39'] });
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } }).then(function (s) {
-      aliran = s; if (!jalan) return berhenti();
-      vid.srcObject = s; vid.play();
-      (function cek() {
-        if (!jalan || !document.body.contains(vid)) return berhenti();
-        det.detect(vid).then(function (r) {
-          var kode = r[0] && r[0].rawValue;
-          if (kode && (kode !== akhir || Date.now() - waktuAkhir > 2000)) { akhir = kode; waktuAkhir = Date.now(); if (navigator.vibrate) navigator.vibrate(60); if (!terus) berhenti(); hasil(kode); }
-        }).catch(function () { }).then(function () { if (jalan) setTimeout(cek, 180); });
-      })();
-    }).catch(function () { berhenti(); toast('Kamera tidak bisa dibuka. Izinkan akses kamera.', true); });
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }).then(function (s) {
+      aliran = s; if (!jalan || !document.body.contains(vid)) return berhenti();
+      vid.srcObject = s; var main = vid.play(); if (main && main.catch) main.catch(function () { });
+      return buatPembaca().then(function (baca) {
+        info.textContent = 'Jarak sekitar 15 cm, barcode mendatar dan terang.';
+        (function cek() {
+          if (!jalan) return;
+          if (!document.body.contains(vid)) return berhenti();
+          baca(vid).then(function (kode) {
+            if (jalan && kode && (kode !== akhir || Date.now() - waktuAkhir > 2000)) { akhir = kode; waktuAkhir = Date.now(); if (navigator.vibrate) navigator.vibrate(60); if (!terus) berhenti(); hasil(kode); }
+          }).catch(function () { }).then(function () { if (jalan) setTimeout(cek, 150); });
+        })();
+      }, function () { berhenti(); toast('Pembaca barcode belum termuat. Sambungkan internet, lalu coba lagi.', true); });
+    }).catch(function (e) {
+      berhenti();
+      toast(e && e.name === 'NotAllowedError' ? 'Izin kamera ditolak. Ketuk ikon gembok di samping alamat, lalu izinkan Kamera.' : e && e.name === 'NotFoundError' ? 'Perangkat ini tidak punya kamera.' : 'Kamera tidak bisa dibuka. Tutup aplikasi lain yang memakai kamera, lalu coba lagi.', true);
+    });
   }
 
   function lembarJumlah(l, baris, selesai) {
@@ -400,6 +436,28 @@ function pasangKasir(A) {
     var ada = {}; S.kasir.nota.forEach(function (n) { if (n.metode === 'Belum' && n.namaPembeli) ada[Core.kunciNama(n.namaPembeli)] = n.namaPembeli; });
     return Object.keys(ada).sort().map(function (k) { return ada[k]; });
   }
+  /* Kode QRIS BINAWA berisi nominal; bila aplikasi bank pembeli menolak, bisa beralih ke kode biasa */
+  function gambarQris(wadah, total) {
+    var isi = A.setel().qrisIsi, tag = Core.bacaQris(isi), nominal = true;
+    if (!tag) { wadah.innerHTML = '<div class="kartu"><div class="status-baris">' + ik('info') + '<span>Minta pembeli scan QRIS BINAWA yang tercetak, sebesar <b>' + rp(total) + '</b>.</span></div></div>'; return; }
+    var nama = (tag.filter(function (x) { return x[0] === '59'; })[0] || ['', ''])[1];
+    function tampil(svg) {
+      wadah.innerHTML = '<div class="qris"><div class="kode">' + svg + '</div><b>' + esc(nama.toUpperCase()) + '</b><div class="nominal angka">' + rp(total) + '</div><small>' +
+        (A.demo ? 'Mode demo, jangan dibayar.' : nominal ? 'Nominal terisi otomatis saat di-scan.' : 'Pembeli mengetik sendiri nominalnya.') + '</small></div>' +
+        '<p class="redup kecil" style="text-align:center;margin:10px 4px 4px">Cek dulu uangnya masuk di aplikasi GoPay Merchant, baru tekan tombol di bawah.</p>' +
+        '<button class="tombol garis penuh kecil" id="gantiQris">' + (nominal ? 'Kode ditolak? Pakai QRIS tanpa nominal' : 'Kembali ke QRIS dengan nominal') + '</button>';
+      wadah.querySelector('#gantiQris').onclick = function () { nominal = !nominal; buat(); };
+    }
+    function buat() {
+      A.muatPustaka('qrcode').then(function () {
+        if (!document.body.contains(wadah)) return;
+        var q = window.qrcode(0, 'M'); q.addData(nominal ? Core.qrisNominal(isi, total) : isi); q.make();
+        tampil(q.createSvgTag({ cellSize: 4, margin: 12, scalable: true }));
+      }).catch(function () { wadah.innerHTML = '<div class="kartu">Kode QRIS belum termuat. Pakai QRIS yang tercetak, sebesar <b>' + rp(total) + '</b>.</div>'; });
+    }
+    wadah.innerHTML = '<div class="muat" style="min-height:120px"><div class="putar"></div></div>';
+    buat();
+  }
   function lembarBayar() {
     var t = tempatAktif(), k = isiKeranjang(), total = totalKeranjang(k), metode = 'Tunai', kirim = false;
     lembar('<div class="redup kecil" style="text-align:center">Total bayar</div><div class="total-besar angka" style="text-align:center;font-size:38px">' + rp(total) + '</div>' +
@@ -417,8 +475,8 @@ function pasangKasir(A) {
           isi.querySelector('.chips').onclick = function (e) { var b = e.target.closest('[data-v]'); if (b) { u.value = formatRibuan(b.getAttribute('data-v')); hitung(); } };
           ok.innerHTML = ik('cek') + 'Selesai, uang diterima';
         } else if (metode === 'QRIS') {
-          isi.innerHTML = '<div class="kartu"><div class="status-baris">' + ik('info') + '<span>Minta pembeli scan QRIS BINAWA, lalu pastikan bukti bayarnya <b>' + rp(total) + '</b> dan berstatus berhasil.</span></div></div>';
-          ok.innerHTML = ik('cek') + 'QRIS sudah masuk';
+          isi.innerHTML = '<div id="qrisBayar"></div>'; gambarQris(isi.firstChild, total);
+          ok.innerHTML = ik('cek') + 'Uang QRIS sudah masuk';
         } else {
           isi.innerHTML = '<div class="medan"><label>Nama pembeli (wajib)</label><input class="input" id="nmBon" list="dNama" autocomplete="off" placeholder="mis. Diza kelas 4"><datalist id="dNama">' + namaBon().map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div><div class="medan"><label>Nomor WhatsApp (boleh kosong)</label><input class="input angka" id="hpBon" inputmode="tel" placeholder="08…"></div>';
           ok.innerHTML = ik('buku') + 'Catat sebagai bon';
@@ -682,9 +740,15 @@ function pasangKasir(A) {
     lembar('<h3>Lunas: ' + esc(nama) + '</h3><div class="total-besar angka" style="margin-bottom:4px">' + rp(total) + '</div><p class="redup kecil">Uangnya dihitung di kas hari ini.</p><div class="grid2"><button class="tombol" data-m="Tunai">' + ik3('tunai') + 'Tunai</button><button class="tombol kedua" data-m="QRIS">' + ik3('hp') + 'QRIS</button></div>', function (el) {
       var tombol = el.querySelectorAll('[data-m]');
       tombol.forEach(function (b) {
-        b.onclick = function () {
-          tombol.forEach(function (x) { x.disabled = true; }); A.tutupLembar();
-          catatNota({ tipe: 'lunas', notaIds: nota.map(function (n) { return n.id; }), metode: b.getAttribute('data-m') }).then(function () { toast('Bon ' + nama + ' lunas.'); }).catch(galat);
+        var metode = b.getAttribute('data-m'), simpan = function () {
+          A.tutupLembar();
+          catatNota({ tipe: 'lunas', notaIds: nota.map(function (n) { return n.id; }), metode: metode }).then(function () { toast('Bon ' + nama + ' lunas.'); }).catch(galat);
+        };
+        b.onclick = metode === 'Tunai' ? simpan : function () {
+          lembar('<h3>QRIS: ' + esc(nama) + '</h3><div id="qrisLunas"></div><button class="tombol penuh besar" id="okLunas" style="margin-top:12px">' + ik('cek') + 'Uang QRIS sudah masuk</button>', function (l) {
+            gambarQris(l.querySelector('#qrisLunas'), total);
+            l.querySelector('#okLunas').onclick = simpan;
+          });
         };
       });
     });
