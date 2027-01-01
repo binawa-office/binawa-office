@@ -6,20 +6,9 @@
  * ===================================================================== */
 function pasangKasir(A) {
   'use strict';
-  var S = A.S, LAYAR = A.LAYAR, esc = A.esc, rp = A.rp, ik = A.ik, ik3 = A.ik3, gbr3 = A.gbr3, act = A.act, go = A.go, toast = A.toast, lembar = A.lembar;
+  var S = A.S, LAYAR = A.LAYAR, esc = A.esc, rp = A.rp, ik = A.ik, ik3 = A.ik3, kotakCari = A.kotakCari, act = A.act, go = A.go, toast = A.toast, lembar = A.lembar;
   var angka = A.angka, formatRibuan = A.formatRibuan, fmtTgl = A.fmtTgl, fmtJam = A.fmtJam;
 
-  var IKON = {
-    kotak: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
-    scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M8 7v10M12 7v10M16 7v10"/>',
-    dompet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
-    minus: '<path d="M5 12h14"/>',
-    buku: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M8 7h8M8 11h6"/>',
-    kirim: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
-    keranjang: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
-    urung: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'
-  };
-  Object.keys(IKON).forEach(function (k) { A.IK[k] = IKON[k]; });
 
   var NAMA_UNIT = { MART: 'Mart', PRINT: 'Printing', BAKAR: 'Bakaran', MERCH: 'Merch' };
   var KELAS_UNIT = { MART: '', PRINT: 'biru', BAKAR: 'oranye', MERCH: 'ungu' };
@@ -132,7 +121,7 @@ function pasangKasir(A) {
   }
   function fotoSah(f) { return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(f || ''); }
   function fotoProduk(jenis, x) { var id = (jenis === 'layanan' ? 'L:' : 'B:') + x.id, f = FOTO[id]; return f && (!S.kasir.foto || S.kasir.foto[id]) ? f.foto : ''; }
-  function gambarProduk(jenis, x) { var f = fotoProduk(jenis, x); return f ? '<img class="foto-produk" src="' + f + '" alt="" draggable="false">' : gbr3(gambarBarang(x)); }
+  function gambarProduk(jenis, x) { var f = fotoProduk(jenis, x); return f ? '<img class="foto-produk" src="' + f + '" alt="" draggable="false">' : ik3(gambarBarang(x)); }
   /* Potong tengah jadi persegi lalu kecilkan, supaya muat di satu sel Google Sheets dan ringan di HP */
   function siapkanFoto(file) {
     return new Promise(function (ok, gagal) {
@@ -157,7 +146,7 @@ function pasangKasir(A) {
     var lihat = el.querySelector('#fLihat'), hapus = el.querySelector('#fHapus');
     function tampil() {
       var f = keadaan.fotoBaru !== undefined ? keadaan.fotoBaru : x.id ? fotoProduk(jenis, x) : '';
-      lihat.innerHTML = f ? '<img class="foto-produk" src="' + f + '" alt="Foto produk">' : gbr3(gambarBarang(x));
+      lihat.innerHTML = f ? '<img class="foto-produk" src="' + f + '" alt="Foto produk">' : ik3(gambarBarang(x));
       if (hapus) hapus.style.display = f ? '' : 'none';
     }
     tampil();
@@ -285,7 +274,7 @@ function pasangKasir(A) {
           '<button ' + act('kRiwayat', function () { go('riwayatNota'); }) + '>' + ik3('struk') + 'Riwayat</button>' +
           '<button class="' + (kas && !lupa.length ? '' : 'perlu') + '" ' + act('kKas', function () { go('kasHarian', { tempat: t }); }) + '>' + ik3('dompet') + (!kas ? 'Buka kas' : kas.status === 'tutup' ? 'Kas tutup' : bk ? 'Kas' : 'Kas harian') + '</button></div>' +
           (lupa.length ? '<div class="pita-demo" style="margin:0 0 8px">' + ik('awas') + '<span>Kas ' + tglTeks(lupa[0].tanggal) + ' belum ditutup.</span></div>' : '') +
-          (bk ? '' : '<div class="cari-kasir"><span>' + ik('cari') + '</span><input class="input" id="cariBarang" placeholder="Cari nama, kode, atau scan" autocomplete="off" autocapitalize="off" enterkeyhint="search"><button class="tombol kedua" id="bukaKamera" aria-label="Scan dengan kamera">' + ik('scan') + '</button></div>' +
+          (bk ? '' : '<div class="cari-kasir">' + kotakCari('cariBarang', 'Cari nama, kode, atau scan') + '<button class="tombol kedua" id="bukaKamera" aria-label="Scan dengan kamera">' + ik('scan') + '</button></div>' +
             '<div class="chips" id="chipKat">' + kategori.map(function (k) { return '<button class="chip ' + (saring === k[0] ? 'aktif' : '') + '" data-kat="' + esc(k[0]) + '">' + esc(k[1]) + '</button>'; }).join('') + '</div>') +
           '<div id="etalase"></div>' +
           '<button class="tombol garis penuh" style="margin-top:12px" ' + act('kLain', formLain) + '>' + ik('plus') + (bk ? 'Menu lain (harga manual)' : 'Barang/layanan lain (harga manual)') + '</button>' +
@@ -295,9 +284,9 @@ function pasangKasir(A) {
     });
   };
 
-  /* Gambar 3D dipilih dari nama (Bakaran, Printing) atau kategori (barang) */
+  /* Ikon dipilih dari nama (Bakaran, Printing) atau kategori (barang) */
   var GAMBAR = {
-    BAKAR: [[/mie/, 'mie'], [/sosis/, 'sosis'], [/keju/, 'keju'], [/dumpling|pangsit/, 'pangsit'], [/coin/, 'kukis'], [/nugget|ayam/, 'nugget'], [/cireng/, 'cireng'], [/basreng/, 'basreng'], [/patrick/, 'bintang2'], [/bintang/, 'bintang'], [/burger/, 'burger'], [/scal+op|kerang/, 'scalop'], [/sotong|cumi/, 'sotong'], [/./, 'otak']],
+    BAKAR: [[/mie/, 'mie'], [/sosis/, 'sosis'], [/keju/, 'keju'], [/dumpling|pangsit/, 'pangsit'], [/coin/, 'kukis'], [/nugget|ayam/, 'nugget'], [/cireng|basreng/, 'sate'], [/patrick/, 'bintang'], [/bintang/, 'bintang'], [/burger/, 'burger'], [/scal+op|kerang/, 'scalop'], [/sotong|cumi/, 'sate'], [/./, 'otak']],
     PRINT: [[/foto/, 'foto'], [/jilid/, 'jilid'], [/mika|laminasi/, 'mika'], [/full/, 'lukisan'], [/warna/, 'palet'], [/buffalo/, 'bufalo'], [/print|copy/, 'printer'], [/./, 'kertas']],
     MART: [[/alat tulis/, 'pensil'], [/buku/, 'kitab'], [/kertas/, 'kertas'], [/kemasan/, 'tas'], [/bumbu/, 'garam'], [/mie/, 'mie'], [/minuman/, 'minuman'], [/mandi/, 'sabun'], [/tisu/, 'tisu'], [/beku/, 'beku'], [/jajan/, 'permen'], [/./, 'kotak']],
     MERCH: [[/./, 'kaos']]
@@ -571,7 +560,7 @@ function pasangKasir(A) {
   function lembarBayar() {
     var t = tempatAktif(), k = isiKeranjang(), total = totalKeranjang(k), metode = 'Tunai', kirim = false;
     lembar('<div class="redup kecil" style="text-align:center">Total bayar</div><div class="total-besar angka" style="text-align:center;font-size:38px">' + rp(total) + '</div>' +
-      '<div class="pilih-metode" id="mBayar">' + [['Tunai', 'tunai', 'Tunai'], ['QRIS', 'hp', 'QRIS'], ['Belum', 'buku', 'Belum bayar']].map(function (m) { return '<button data-m="' + m[0] + '">' + ik3(m[1]) + m[2] + '</button>'; }).join('') + '</div><div id="isiBayar"></div>' +
+      '<div class="pilih-metode" id="mBayar">' + [['Tunai', 'tunai', 'Tunai'], ['QRIS', 'qris', 'QRIS'], ['Belum', 'buku', 'Belum bayar']].map(function (m) { return '<button data-m="' + m[0] + '">' + ik3(m[1]) + m[2] + '</button>'; }).join('') + '</div><div id="isiBayar"></div>' +
       '<button class="tombol penuh besar" id="okBayar" style="margin-top:12px"></button>', function (el) {
       var isi = el.querySelector('#isiBayar'), ok = el.querySelector('#okBayar'), diterima = 0;
       function gambar() {
@@ -617,7 +606,7 @@ function pasangKasir(A) {
     var n = cariNota(p.id); if (!n) { go('kasir', {}, { akar: true }); return null; }
     return {
       judul: '', nav: 'kasir',
-      html: '<div class="sukses" style="padding-top:8px">' + (n.tempat === 'BK' ? '<div class="redup tebal">Nomor antrean</div><div class="nomor-antrean angka">' + n.antrean + '</div>' : gbr3(n.metode === 'Belum' ? 'buku' : 'pesta', 'besar')) +
+      html: '<div class="sukses" style="padding-top:8px">' + (n.tempat === 'BK' ? '<div class="redup tebal">Nomor antrean</div><div class="nomor-antrean angka">' + n.antrean + '</div>' : ik3(n.metode === 'Belum' ? 'buku' : 'cek', 'besar')) +
         '<h2>' + (n.metode === 'Belum' ? 'Bon ' + esc(n.namaPembeli) + ' tercatat' : 'Transaksi tersimpan') + '</h2><div class="total-besar angka">' + rp(n.total) + '</div>' +
         (n.metode === 'Tunai' ? '<div class="kembalian" style="max-width:320px;margin:12px auto"><span>Kembalian</span><b class="angka">' + rp(n.kembali) + '</b></div>' : '<div style="margin:10px">' + lblMetode(n) + '</div>') +
         '<div class="kartu rapat" style="text-align:left">' + n.items.map(function (i) { return '<div class="item"><div class="isi"><div class="t1 lipat">' + i.jumlah + '× ' + esc(i.nama) + '</div></div><b class="angka">' + rp(i.subtotal) + '</b></div>'; }).join('') + '</div>' +
@@ -749,7 +738,7 @@ function pasangKasir(A) {
           '<div class="kartu"><div class="redup kecil">' + esc(r[2]) + ' · ' + sah.length + ' nota</div><div class="total-besar angka">' + rp(jml()) + '</div><div class="grid3">' +
           '<div><small>Tunai</small><b class="angka">' + rp(jml('Tunai')) + '</b></div><div><small>QRIS</small><b class="angka">' + rp(jml('QRIS')) + '</b></div><div><small>Bon</small><b class="angka">' + rp(jml('Belum')) + '</b></div></div>' +
           (luas && sah.length ? '<div class="baris" style="flex-wrap:wrap;margin-top:12px">' + Object.keys(perUnit).map(function (k) { return lblUnit(k) + '<b class="angka kecil">' + rp(perUnit[k]) + '</b>'; }).join('') + '</div>' : '') + '</div>' +
-          '<div class="baris"><input class="input" id="cariNota" placeholder="Cari nomor, barang, kasir, pembeli" autocomplete="off">' + (luas ? '<button class="tombol garis" aria-label="Unduh CSV" ' + act('csvNota', function () { csvNota(nota, r); }) + '>' + ik('unduh') + '</button>' : '') + '</div>' +
+          '<div class="baris">' + kotakCari('cariNota', 'Cari nomor, barang, kasir, pembeli') + (luas ? '<button class="tombol garis" aria-label="Unduh CSV" ' + act('csvNota', function () { csvNota(nota, r); }) + '>' + ik('unduh') + '</button>' : '') + '</div>' +
           '<div class="kartu rapat" id="dNota">' + (nota.length ? nota.map(function (n) {
             return '<button class="item" data-cari="' + esc((n.nomor + ' ' + n.kasirNama + ' ' + n.namaPembeli + ' ' + isiNota(n)).toLowerCase()) + '" ' + act('nt_' + n.id, function () { go('notaDetail', { id: n.id }); }) + '><div class="isi"><div class="t1">' + (n.antrean ? '#' + n.antrean + ' · ' : '') + esc(isiNota(n)) + '</div><div class="t2">' + (periode === 'hari' ? '' : A.FMT.tglPendek.format(new Date(n.waktu)) + ' ') + fmtJam(n.waktu) + ' · ' + esc(n.kasirNama) + (n.namaPembeli ? ' · ' + esc(n.namaPembeli) : '') + '</div></div><div class="kolom" style="align-items:flex-end"><b class="angka" style="' + (n.status === 'batal' ? 'text-decoration:line-through;opacity:.6' : '') + '">' + rp(n.status === 'batal' ? n.total : Core.nilaiBersih(n)) + '</b>' + lblMetode(n) + '</div></button>';
           }).join('') : '<div class="kosong">' + ik3('struk') + '<div>Belum ada transaksi.</div></div>') + '</div>',
@@ -870,7 +859,7 @@ function pasangKasir(A) {
         judul: 'Bon belum bayar', nav: nav ? 'bon' : null, kembali: !nav, setelah: function () { segarBiasa(); saringDaftar('cariBon', '#dBon'); },
         html: chipTempat(true, filter, function (x) { go('bon', { tempat: x, urut: p.urut }, { ganti: true }); }) +
           '<div class="kartu"><div class="redup kecil">' + d.length + ' orang belum bayar</div><div class="total-besar angka">' + rp(tot) + '</div></div>' +
-          (d.length ? '<div class="baris"><input class="input" id="cariBon" placeholder="Cari nama" autocomplete="off"><button class="tombol garis" ' + act('urutBon', function () { go('bon', { tempat: filter, urut: lama ? '' : 'lama' }, { ganti: true }); }) + '>' + (lama ? 'Terlama' : 'Terbesar') + '</button>' +
+          (d.length ? '<div class="baris">' + kotakCari('cariBon', 'Cari nama') + '<button class="tombol garis" ' + act('urutBon', function () { go('bon', { tempat: filter, urut: lama ? '' : 'lama' }, { ganti: true }); }) + '>' + (lama ? 'Terlama' : 'Terbesar') + '</button>' +
             (nav ? '' : '<button class="tombol garis" aria-label="Salin rekap" ' + act('salinBon', function () { salin(teksRekapBon(d, tot)); }) + '>' + ik('salin') + '</button>') + '</div>' : '') +
           '<div class="kartu rapat" id="dBon">' + (d.length ? d.map(function (o, i) {
             return '<button class="item" data-cari="' + esc(o.nama.toLowerCase()) + '" ' + act('bo_' + i, function () { go('bonOrang', { kunci: o.kunci, tempat: filter }); }) + '>' + A.avatar(o.nama) + '<div class="isi"><div class="t1">' + esc(o.nama) + '</div><div class="t2">' + o.nota.length + ' nota · terlama ' + umur(o.tertua) + '</div></div><div class="kanan angka">' + rp(o.total) + '</div>' + ik('kanan', 'panah') + '</button>';
@@ -1095,8 +1084,8 @@ function pasangKasir(A) {
       var sebelum = semua.filter(jenis[f]), d = sebelum.filter(sekategori(p.kat)).sort(f === 'menipis' ? function (a, b) { return a.stok - b.stok; } : menurutNama);
       return {
         judul: 'Stok', nav: nav ? 'stok' : null, kembali: !nav,
-        html: (manajer() ? '<button class="tombol penuh" ' + act('keOpname', function () { go('opname'); }) + '>' + ik('edit') + 'Hitung fisik stok</button>' : '') + bagianAjuan() +
-          '<div class="chips" style="margin-top:10px">' + chip.map(function (c) { return '<button class="chip ' + (f === c[0] ? 'aktif' : '') + '" ' + act('sf_' + c[0], function () { go('stok', { f: c[0], kat: p.kat }, { ganti: true }); }) + '>' + c[1] + ' ' + semua.filter(jenis[c[0]]).length + '</button>'; }).join('') + '</div><div class="cari-saring"><input class="input" id="cariStok" placeholder="Cari barang" autocomplete="off">' + pilihKategori('katStok', sebelum, p.kat, function (v) { go('stok', { f: f, kat: v }, { ganti: true }); }) + '</div><div class="kartu rapat" id="dStok"></div>',
+        html: (manajer() ? '<button class="tombol penuh" ' + act('keOpname', function () { go('opname'); }) + '>' + ik('edit') + 'Hitung fisik stok</button>' : nav || S.perangkat ? '<button class="tombol penuh" ' + act('sHabis', function () { lembarPerlu(null); }) + '>' + ik('catat') + 'Catat barang habis</button>' : '') + bagianAjuan() +
+          '<div class="chips" style="margin-top:10px">' + chip.map(function (c) { return '<button class="chip ' + (f === c[0] ? 'aktif' : '') + '" ' + act('sf_' + c[0], function () { go('stok', { f: c[0], kat: p.kat }, { ganti: true }); }) + '>' + c[1] + ' ' + semua.filter(jenis[c[0]]).length + '</button>'; }).join('') + '</div><div class="cari-saring">' + kotakCari('cariStok', 'Cari barang') + pilihKategori('katStok', sebelum, p.kat, function (v) { go('stok', { f: f, kat: v }, { ganti: true }); }) + '</div><div class="kartu rapat" id="dStok"></div>',
         setelah: function () {
           segarBiasa(); pasangKategori('katStok');
           daftarBertahap('cariStok', '#dStok', d, function (b) {
@@ -1110,7 +1099,8 @@ function pasangKasir(A) {
   /* Pegawai mencatat barang datang; stok baru bertambah setelah manajer menyetujui */
   function lembarAjukan(b) {
     lembar('<h3>' + esc(b.nama) + '</h3><div class="total-besar angka">' + (b.stok === null ? 'Belum dihitung' : b.stok + ' ' + esc(b.satuan)) + '</div>' + (b.stok === null ? '<p class="redup kecil">Stok barang ini belum pernah dihitung. Minta manajer menghitungnya dulu.</p>' :
-      '<h2 style="margin:16px 0 0;font-size:16px">Barang datang?</h2><p class="redup kecil">Isi jumlah yang Anda terima. Stok bertambah setelah manajer menyetujui.</p><div class="medan"><label>Jumlah masuk (' + esc(b.satuan) + ')</label><input class="input angka besar" id="aJml" inputmode="numeric" placeholder="0"></div><div class="medan"><label>Catatan (boleh kosong)</label><input class="input" id="aCat" placeholder="mis. dari agen, 1 dus"></div><button class="tombol penuh besar" id="aOk">' + ik('kirim') + 'Kirim ke manajer</button>'), function (el) {
+      '<h2 style="margin:16px 0 0;font-size:16px">Barang datang?</h2><p class="redup kecil">Isi jumlah yang Anda terima. Stok bertambah setelah manajer menyetujui.</p><div class="medan"><label>Jumlah masuk (' + esc(b.satuan) + ')</label><input class="input angka besar" id="aJml" inputmode="numeric" placeholder="0"></div><div class="medan"><label>Catatan (boleh kosong)</label><input class="input" id="aCat" placeholder="mis. dari agen, 1 dus"></div><button class="tombol penuh besar" id="aOk">' + ik('kirim') + 'Kirim ke manajer</button>') + '<h2 style="margin:22px 0 10px;font-size:16px">Barang habis atau tinggal sedikit?</h2><button class="tombol garis penuh" id="aHabis">' + ik('catat') + 'Masukkan ke daftar belanja</button>', function (el) {
+      el.querySelector('#aHabis').onclick = function () { A.tutupLembar(); lembarPerlu(b); };
       var i = el.querySelector('#aJml'); if (!i) return;
       i.oninput = function () { i.value = i.value.replace(/\D/g, '').slice(0, 5); };
       el.querySelector('#aOk').onclick = function () {
@@ -1120,6 +1110,76 @@ function pasangKasir(A) {
       };
     });
   }
+
+  /* ================= DAFTAR BELANJA ================= */
+  var KELAS_ALASAN = { habis: 'merah', hampir: 'kuning', perlu: 'biru' };
+  function perluBeli() { return (S.kasir && S.kasir.perlu || []).slice().sort(function (a, b) { return a.waktu < b.waktu ? 1 : -1; }); }
+  function unitSaya() { return (S.kasir.tempat || []).reduce(function (a, t) { return a.concat(t === 'BK' ? ['BAKAR'] : ['MART', 'PRINT', 'MERCH']); }, []); }
+  function kirimPerlu(x, el) { return catat(Object.assign({ tipe: 'perluBeli' }, x)).then(function () { if (el) A.tutupLembar(); toast(x.nama + ' masuk daftar belanja.'); A.render(); }).catch(galat); }
+  /* Tanpa b: pegawai mencari barangnya dulu, atau menulis namanya bila belum terdaftar (mis. arang, gas) */
+  function lembarPerlu(b) {
+    var unit = b ? b.unit : unitSaya()[0], alasan = 'habis', units = unitSaya();
+    lembar('<h3>Catat barang habis</h3>' + '<div id="pbCari"><div class="medan"><label>Barang apa?</label>' + kotakCari('pbQ', 'Ketik nama barang') + '</div><div id="pbHasil"></div></div><div id="pbPilih"></div>' +
+      '<div id="pbUnit"' + (b || units.length < 2 ? ' style="display:none"' : '') + '></div>' +
+      '<div class="medan"><label>Keadaannya</label><div class="chips lipat" id="pbAlasan">' + Object.keys(Core.ALASAN_BELI).map(function (k) { return '<button class="chip ' + (k === alasan ? 'aktif' : '') + '" data-v="' + k + '">' + Core.ALASAN_BELI[k] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="medan"><label>Jumlah atau catatan (boleh kosong)</label><input class="input" id="pbCat" maxlength="120" placeholder="mis. 2 dus, merek yang biasa" autocomplete="off"></div><button class="tombol penuh besar" id="pbOk">' + ik('catat') + 'Masukkan ke daftar belanja</button>', function (el) {
+      var q = function (s) { return el.querySelector(s); }, barang = S.kasir.barang.filter(function (x) { return x.aktif; }).sort(menurutNama), c = q('#pbQ');
+      var tampil = function () {
+        q('#pbCari').style.display = b ? 'none' : '';
+        q('#pbPilih').innerHTML = b ? '<div class="terpilih"><div style="min-width:0"><b>' + esc(b.nama) + '</b><div class="redup kecil">' + esc(NAMA_UNIT[b.unit]) + (b.stok === null ? '' : ' · stok tercatat ' + b.stok) + '</div></div><button class="tombol kecil garis" id="pbGanti">Ganti</button></div>' : '';
+        if (b) q('#pbGanti').onclick = function () { b = null; tampil(); c.focus(); };
+        q('#pbUnit').style.display = b || units.length < 2 ? 'none' : ''; hasil();
+      };
+      var hasil = function () {
+        var kata = c.value.trim().toLowerCase(), h = !kata || b ? [] : barang.filter(function (x) { return cocok(x, kata); }).slice(0, 6);
+        q('#pbHasil').innerHTML = h.map(function (x) { return '<button class="hasil-cari" data-id="' + esc(x.id) + '"><span>' + esc(x.nama) + '</span><small class="redup">' + (x.stok === null ? esc(NAMA_UNIT[x.unit]) : 'stok ' + x.stok) + '</small></button>'; }).join('') + (kata && !b ? '<p class="redup kecil" style="margin:8px 2px 0">' + (h.length ? 'Pilih barangnya. Bila tidak ada di sini, tulisan Anda yang dicatat.' : 'Belum terdaftar. Akan dicatat sesuai tulisan Anda.') + '</p>' : '');
+      };
+      q('#pbUnit').innerHTML = '<div class="medan"><label>Untuk unit</label><div class="chips lipat" id="pbU">' + units.map(function (x) { return '<button class="chip ' + (x === unit ? 'aktif' : '') + '" data-v="' + x + '">' + esc(NAMA_UNIT[x]) + '</button>'; }).join('') + '</div></div>';
+      var pilih = function (w, fn) { w.onclick = function (e) { var t = e.target.closest('[data-v]'); if (!t) return; w.querySelectorAll('.chip').forEach(function (x) { x.classList.toggle('aktif', x === t); }); fn(t.getAttribute('data-v')); }; };
+      pilih(q('#pbAlasan'), function (v) { alasan = v; }); pilih(q('#pbU'), function (v) { unit = v; });
+      c.oninput = hasil; q('#pbHasil').onclick = function (e) { var t = e.target.closest('[data-id]'); if (!t) return; b = barang.filter(function (x) { return x.id === t.getAttribute('data-id'); })[0]; tampil(); };
+      q('#pbOk').onclick = function () {
+        var nama = b ? b.nama : c.value.trim(); if (nama.length < 2) return toast('Tulis atau pilih barangnya dulu.', true);
+        this.disabled = true; kirimPerlu({ barangId: b ? b.id : '', nama: nama, unit: b ? b.unit : unit, alasan: alasan, catatan: q('#pbCat').value.trim() }, el);
+      };
+      tampil();
+    });
+  }
+  function tutupPerlu(x, status) { return catat({ tipe: 'tutupBeli', perluId: x.id, status: status }).then(function () { toast(status === 'dibeli' ? x.nama + ' ditandai sudah dibeli.' : x.nama + ' dihapus dari daftar.'); A.render(); }).catch(galat); }
+  function tipisBelumDicatat(f) { var ada = {}; perluBeli().forEach(function (x) { ada[x.barangId] = 1; }); return S.kasir.barang.filter(function (b) { return menipis(b) && !ada[b.id] && (f === 'semua' || b.unit === f); }).sort(function (a, b) { return a.stok - b.stok || menurutNama(a, b); }); }
+  function teksBelanja(d, tipis) {
+    var per = {}; d.forEach(function (x) { (per[x.unit] = per[x.unit] || []).push('- ' + x.nama + (x.catatan ? ' (' + x.catatan + ')' : '') + (x.alasan === 'habis' ? ', habis' : '')); });
+    tipis.forEach(function (b) { (per[b.unit] = per[b.unit] || []).push('- ' + b.nama + ', sisa ' + b.stok); });
+    return '*Daftar belanja BINAWA*\n' + fmtTgl(new Date()) + Object.keys(per).map(function (u) { return '\n\n*' + NAMA_UNIT[u] + '*\n' + per[u].join('\n'); }).join('');
+  }
+  LAYAR.daftarBeli = function (p) {
+    return siap().then(function (ok) {
+      if (!ok) return null;
+      var f = p.f || 'semua', semua = perluBeli(), d = semua.filter(function (x) { return f === 'semua' || x.unit === f; }), luas = peran() === 'manajer' || peran() === 'pengawas', tipis = luas ? tipisBelumDicatat(f) : [], u = pelaku(), banyak = p.n || 20;
+      var units = unitSaya(), chip = units.length > 1 ? '<div class="chips" style="margin-top:12px">' + [['semua', 'Semua']].concat(units.map(function (x) { return [x, NAMA_UNIT[x]]; })).map(function (c) { var n = semua.filter(function (x) { return c[0] === 'semua' || x.unit === c[0]; }).length; return '<button class="chip ' + (f === c[0] ? 'aktif' : '') + '" ' + act('db_' + c[0], function () { go('daftarBeli', { f: c[0] }, { ganti: true }); }) + '>' + c[1] + (n ? ' ' + n : '') + '</button>'; }).join('') + '</div>' : '';
+      return {
+        judul: 'Daftar belanja', kembali: true,
+        html: (hanyaLihat() ? '' : '<button class="tombol penuh" ' + act('dbBaru', function () { lembarPerlu(null); }) + '>' + ik('plus') + 'Catat barang habis</button>') + chip +
+          '<div class="judul-bagian">Dicatat pegawai (' + d.length + ')</div><div class="kartu rapat" id="dBeli">' + (d.length ? d.map(function (x) {
+            var b = x.barangId && S.kasir.barang.filter(function (y) { return y.id === x.barangId; })[0], hapus = !hanyaLihat() && (manajer() || u && String(x.userId) === String(u.id));
+            return '<div class="item" style="flex-wrap:wrap"><div class="isi"><div class="t1 lipat">' + esc(x.nama) + '</div>' + (x.catatan ? '<div class="kecil" style="font-weight:600">' + esc(x.catatan) + '</div>' : '') + '<div class="t2" style="white-space:normal">' + esc(NAMA_UNIT[x.unit]) + ' · ' + esc(x.oleh) + ', ' + fmtTgl(x.waktu) + ' ' + fmtJam(x.waktu) + '</div>' + (x.alasan === 'habis' && b && b.stok > 0 ? '<div class="t2" style="color:var(--merah);white-space:normal">Stok tercatat masih ' + b.stok + ', perlu dihitung ulang</div>' : '') + '</div><span class="label ' + KELAS_ALASAN[x.alasan] + '">' + Core.ALASAN_BELI[x.alasan] + '</span>' +
+              (hapus ? '<div class="' + (manajer() ? 'grid2' : '') + '" style="width:100%"><button class="tombol kecil garis penuh" ' + act('dbH_' + x.id, function () { tutupPerlu(x, 'batal'); }) + '>Hapus</button>' + (manajer() ? '<button class="tombol kecil kedua penuh" ' + act('dbD_' + x.id, function () { tutupPerlu(x, 'dibeli'); }) + '>' + ik('cek') + 'Sudah dibeli</button>' : '') + '</div>' : '') + '</div>';
+          }).join('') : '<div class="kosong">' + ik3('daftar') + '<div>Belum ada catatan. ' + (luas ? 'Pegawai mencatatnya dari Beranda atau Stok.' : 'Catat di sini bila ada barang yang habis.') + '</div></div>') + '</div>' +
+          (tipis.length ? '<div class="judul-bagian">Menipis menurut stok (' + tipis.length + ')</div><div class="kartu rapat">' + tipis.slice(0, banyak).map(function (b) {
+            return '<div class="item"><div class="isi"><div class="t1 lipat">' + esc(b.nama) + '</div><div class="t2">' + esc(NAMA_UNIT[b.unit]) + '</div></div><span class="label ' + (b.stok <= 0 ? 'merah' : 'kuning') + '">' + (b.stok <= 0 ? 'Habis' : 'Sisa ' + b.stok) + '</span></div>';
+          }).join('') + (tipis.length > banyak ? '<button class="item lagi" ' + act('dbLagi', function () { go('daftarBeli', { f: f, n: banyak + 60 }, { ganti: true }); }) + '><span class="isi redup kecil" style="text-align:center">' + (tipis.length - banyak) + ' lagi</span></button>' : '') + '</div>' : '') +
+          (luas && (d.length || tipis.length) ? '<div class="grid2" style="margin-top:12px"><button class="tombol garis" ' + act('dbWa', function () { bukaWa('', teksBelanja(d, tipis)); }) + '>' + ik('kirim') + 'Kirim WA</button><button class="tombol garis" ' + act('dbSalin', function () { salin(teksBelanja(d, tipis)); }) + '>' + ik('salin') + 'Salin</button></div>' : '') +
+          (manajer() ? '<p class="redup kecil" style="margin:12px 4px">Barang hilang sendiri dari daftar ini setelah belanjanya dicatat di menu Belanja.</p>' : ''),
+        setelah: segarBiasa
+      };
+    });
+  };
+  /* Tombol di beranda pegawai dan HP unit */
+  function pintasBeli() {
+    var n = perluBeli().length;
+    return '<div class="kartu rapat">' + A.itemMenu('zBeli', 'catat', 'Catat barang habis', n ? n + ' barang sudah di daftar belanja' : 'Masuk daftar belanja manajer', function () { go('daftarBeli'); }) + '</div>';
+  }
+
   function bagianAjuan() {
     var d = (S.kasir.ajuan || []).filter(function (x) { return x.status === 'menunggu'; }); if (!d.length) return '';
     return '<div class="judul-bagian">Barang masuk menunggu persetujuan (' + d.length + ')</div><div class="kartu rapat">' + d.map(function (x) {
@@ -1176,8 +1236,15 @@ function pasangKasir(A) {
       return {
         judul: 'Hitung fisik stok', kembali: true,
         html: '<p class="redup kecil" style="margin:4px">Isi jumlah yang benar-benar ada di rak. Barang yang dikosongkan tidak berubah. Isian tersimpan sementara di HP ini. Lakukan saat kasir sedang tutup.</p><div class="chips">' + kat.map(function (k, i) { return '<button class="chip ' + (k === pilih ? 'aktif' : '') + '" ' + act('ok_' + i, function () { go('opname', { kat: k }, { ganti: true }); }) + '>' + esc(k || 'Tanpa kategori') + '</button>'; }).join('') + '</div>' +
-          '<div class="kartu rapat">' + d.map(function (b) { return '<div class="item"><div class="isi"><div class="t1 lipat">' + esc(b.nama) + '</div><div class="t2">' + (b.stok === null ? 'belum pernah dihitung' : 'menurut aplikasi ' + b.stok) + '</div></div><input class="input-mini angka" inputmode="numeric" data-id="' + esc(b.id) + '" value="' + (draf[b.id] === undefined ? '' : Number(draf[b.id])) + '" placeholder="–" aria-label="Jumlah ' + esc(b.nama) + '"></div>'; }).join('') + '</div><button class="tombol penuh besar" id="simpanOp"></button>',
+          '<div class="cari-layar">' + kotakCari('cariOp', 'Cari di semua kategori') + '</div><div class="kartu rapat" id="dOp"></div><button class="tombol penuh besar lengket" id="simpanOp"></button>',
         setelah: function () {
+          var semua = S.kasir.barang.filter(function (b) { return b.aktif; }).sort(menurutNama), cr = document.getElementById('cariOp'), wadah = document.getElementById('dOp');
+          var baris = function (b) { return '<div class="item"><div class="isi"><div class="t1 lipat">' + esc(b.nama) + '</div><div class="t2">' + (b.stok === null ? 'belum pernah dihitung' : 'menurut aplikasi ' + b.stok) + '</div></div><input class="input-mini angka" inputmode="numeric" data-id="' + esc(b.id) + '" value="' + (draf[b.id] === undefined ? '' : Number(draf[b.id])) + '" placeholder="–" aria-label="Jumlah ' + esc(b.nama) + '"></div>'; };
+          var gambarOp = function () {
+            var q = cr.value.toLowerCase().trim().split(/\s+/), h = cr.value.trim() ? semua.filter(function (b) { var t = teksCari(b); return q.every(function (w) { return t.indexOf(esc(w)) >= 0; }); }) : d;
+            wadah.innerHTML = h.slice(0, 200).map(baris).join('') || '<div class="kosong">' + ik3('cari') + '<div>Barang tidak ditemukan.</div></div>';
+          };
+          cr.oninput = gambarOp; gambarOp();
           var t = document.getElementById('simpanOp'), label = function () { var n = Object.keys(draf).length; t.innerHTML = ik('cek') + 'Simpan ' + n + ' barang'; t.disabled = !n; }; label();
           document.querySelector('main').oninput = function (e) { var id = e.target.getAttribute('data-id'); if (!id) return; e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); if (e.target.value === '') delete draf[id]; else draf[id] = Number(e.target.value); A.simpan('bo_opname', draf); label(); };
           t.onclick = function () {
@@ -1202,13 +1269,13 @@ function pasangKasir(A) {
       return {
         judul: 'Barang & harga', kembali: true,
         html: (lengkap.length ? '<button class="kartu tombol-kartu perhatian" ' + act('bLengkapi', function () { go('lengkapi'); }) + '><div class="status-baris" style="padding:0">' + ik('awas') + '<span class="kecil"><b>' + lengkap.length + ' barang perlu dilengkapi.</b> Ketuk untuk mengisi harganya sekaligus.</span></div></button>' : '') + '<button class="tombol penuh" ' + act('bBaru', function () { if (lay) formLayanan(null, f); else formBarang(null, f === 'bahan'); }) + '>' + ik('plus') + (f === 'PRINT' ? 'Tambah layanan' : f === 'BAKAR' ? 'Tambah menu' : f === 'bahan' ? 'Tambah bahan' : 'Tambah barang') + '</button>' +
-          '<div class="chips" style="margin-top:10px">' + chip.map(function (c) { return '<button class="chip ' + (f === c[0] ? 'aktif' : '') + '" ' + act('bf_' + c[0], function () { S.data.cariBrg = ''; go('barang', { f: c[0], kat: p.kat }, { ganti: true }); }) + '>' + c[1] + ' ' + ambil(c[0]).length + '</button>'; }).join('') + '</div>' + (lay ? '' : '<div class="cari-saring"><input class="input" id="cariBrg" placeholder="Cari nama, kode, barcode" autocomplete="off">' + pilihKategori('katBrg', sebelum, p.kat, function (v) { go('barang', { f: f, kat: v }, { ganti: true }); }) + '</div>') +
+          '<div class="chips" style="margin-top:10px">' + chip.map(function (c) { return '<button class="chip ' + (f === c[0] ? 'aktif' : '') + '" ' + act('bf_' + c[0], function () { S.data.cariBrg = ''; go('barang', { f: c[0], kat: p.kat }, { ganti: true }); }) + '>' + c[1] + ' ' + ambil(c[0]).length + '</button>'; }).join('') + '</div>' + '<div class="cari-saring">' + kotakCari('cariBrg', lay ? 'Cari nama' : 'Cari nama, kode, barcode') + (lay ? '' : pilihKategori('katBrg', sebelum, p.kat, function (v) { go('barang', { f: f, kat: v }, { ganti: true }); })) + '</div>' +
           (f === 'cek' ? '<p class="redup kecil" style="margin:8px 4px 0">Barang tanpa harga beli tetap bisa dijual, tetapi labanya belum bisa dihitung.</p>' : '') +
           '<div class="kartu rapat" id="dBrg"></div>',
         setelah: function () {
           segarBiasa(); pasangKategori('katBrg');
           daftarBertahap('cariBrg', '#dBrg', isi, function (b) {
-            var info = lay ? (b.tingkat ? ' · job besar ' + esc(b.tingkat) : '') : ' · ' + NAMA_UNIT[b.unit] + (b.titipan ? ' · titipan ' + esc(b.pemilik) : b.hargaBeli ? ' · beli ' + rp(b.hargaBeli) : '');
+            var info = lay ? (b.tingkat ? ' · job besar ' + esc(b.tingkat) : '') : ' · ' + NAMA_UNIT[b.unit] + (b.titipan ? ' · titipan ' + esc(b.pemilik) : b.hargaBeli ? ' · <span style="white-space:nowrap">beli ' + rp(b.hargaBeli) + '</span>' : '');
             return '<button class="item" style="' + (b.aktif ? '' : 'opacity:.65') + '" data-cari ' + act('be_' + b.id, function () { if (lay) formLayanan(b, f); else formBarang(b); }) + '>' + (b.jenis === 'bahan' ? '' : '<span class="mini-produk">' + gambarProduk(lay ? 'layanan' : 'barang', b) + '</span>') + '<div class="isi"><div class="t1 lipat">' + esc(b.nama) + '</div><div class="t2">' + esc(b.kode) + info + (b.aktif ? '' : ' · nonaktif') + '</div>' + (b.perluCek ? '<div class="t2" style="color:var(--merah);white-space:normal">' + esc(b.perluCek) + '</div>' : '') + '</div><div class="kanan angka">' + (lay ? rp(b.harga) : b.jenis === 'bahan' ? '' : rp(b.hargaJual)) + '</div>' + ik('edit', 'panah') + '</button>';
           }, '<div class="kosong">' + ik3('kotak') + '<div>Tidak ada data.</div></div>');
         }
@@ -1222,17 +1289,18 @@ function pasangKasir(A) {
   LAYAR.lengkapi = function (p) {
     return siap().then(function (ok) {
       if (!ok) return null; if (!manajer()) { A.kembali(); return null; }
-      var semua = kurangHarga(), draf = A.muat('bo_lengkapi') || {}, cocok = semua.filter(sekategori(p.kat)), d = cocok.slice(0, p.n || 30);
+      var semua = kurangHarga(), draf = A.muat('bo_lengkapi') || {}, cocok = semua.filter(sekategori(p.kat)).filter(function (b) { var t = teksCari(b); return String(p.q || '').toLowerCase().trim().split(/\s+/).every(function (w) { return t.indexOf(esc(w)) >= 0; }); }), d = cocok.slice(0, p.n || 30);
       return {
         judul: 'Lengkapi harga', kembali: true,
-        html: '<p class="redup kecil" style="margin:4px">Isi harga beli per buah. Yang dikosongkan tidak berubah. Barang tanpa harga beli tetap bisa dijual, tetapi labanya terhitung terlalu besar.</p>' + pilihKategori('katLkp', semua, p.kat, function (v) { go('lengkapi', { kat: v }, { ganti: true }); }) +
+        html: '<p class="redup kecil" style="margin:4px">Isi harga beli per buah. Yang dikosongkan tidak berubah. Barang tanpa harga beli tetap bisa dijual, tetapi labanya terhitung terlalu besar.</p>' + pilihKategori('katLkp', semua, p.kat, function (v) { go('lengkapi', { kat: v }, { ganti: true }); }) + (semua.length > 5 ? '<div class="cari-layar" style="margin-top:10px">' + kotakCari('cariLkp', 'Cari nama atau kode, lalu Enter') + '</div>' : '') +
           (d.length ? d.map(function (b) {
             var x = draf[b.id] || {}, i = esc(b.id), lain = cekLain(b), tanpaNama = /^\(TANPA NAMA/.test(b.nama);
             return '<div class="kartu isian-harga" data-id="' + i + '"><div class="tebal">' + esc(b.nama) + '</div><div class="redup kecil">' + esc(b.kode) + ' · ' + esc(b.kategori || NAMA_UNIT[b.unit]) + '</div>' + (b.perluCek ? '<div class="kecil" style="color:var(--merah)">' + esc(b.perluCek) + '</div>' : '') + (tanpaNama ? '<button class="tautan" ' + act('lkN_' + b.id, function () { formBarang(b); }) + '>Isi namanya</button>' : '') +
               '<div class="grid2"><div class="medan"><label>Harga beli</label><div class="input-rp"><input class="input angka" data-h="beli" inputmode="decimal" value="' + esc(x.beli === undefined ? tampilUang(b.hargaBeli) : x.beli) + '" placeholder="kosong"></div></div><div class="medan"><label>Harga jual</label><div class="input-rp"><input class="input angka" data-h="jual" inputmode="decimal" value="' + esc(x.jual === undefined ? tampilUang(b.hargaJual) : x.jual) + '" placeholder="0"></div></div></div><div class="kecil" data-h="ket"></div>' + (lain && !tanpaNama ? '<label class="cek"><input type="checkbox" data-h="benar" ' + (x.benar ? 'checked' : '') + '>Sudah benar, hapus tandanya</label>' : '') + '</div>';
-          }).join('') + (cocok.length > d.length ? '<button class="tombol garis penuh" ' + act('lkLagi', function () { go('lengkapi', { kat: p.kat, n: d.length + 30 }, { ganti: true }); }) + '>Tampilkan ' + Math.min(30, cocok.length - d.length) + ' lagi dari ' + (cocok.length - d.length) + '</button>' : '') + '<button class="tombol penuh besar lengket" id="lkOk"></button>' : '<div class="kartu kosong">' + ik3('cek') + '<div>Semua harga barang sudah lengkap.</div></div>'),
+          }).join('') + (cocok.length > d.length ? '<button class="tombol garis penuh" ' + act('lkLagi', function () { go('lengkapi', { kat: p.kat, q: p.q, n: d.length + 30 }, { ganti: true }); }) + '>Tampilkan ' + Math.min(30, cocok.length - d.length) + ' lagi dari ' + (cocok.length - d.length) + '</button>' : '') + '<button class="tombol penuh besar lengket" id="lkOk"></button>' : '<div class="kartu kosong">' + ik3('cek') + '<div>' + (semua.length ? 'Tidak ada yang cocok.' : 'Semua harga barang sudah lengkap.') + '</div></div>'),
         setelah: function () {
-          pasangKategori('katLkp'); var t = document.getElementById('lkOk'); if (!t) return;
+          pasangKategori('katLkp'); var cl = document.getElementById('cariLkp'); if (cl) { cl.value = p.q || ''; cl.onchange = function () { if (cl.value !== (p.q || '')) go('lengkapi', { kat: p.kat, q: cl.value }, { ganti: true }); }; }
+          var t = document.getElementById('lkOk'); if (!t) return;
           var asal = {}; semua.forEach(function (b) { asal[b.id] = b; });
           var siapKirim = function () { return Object.keys(draf).filter(function (id) { return asal[id]; }).map(function (id) { var x = draf[id], b = asal[id], o = { id: id }, beli = x.beli === undefined ? '' : uang(x.beli), jual = x.jual === undefined ? '' : uang(x.jual); if (beli !== '' && beli !== b.hargaBeli) o.hargaBeli = beli; if (jual !== '' && jual !== b.hargaJual) o.hargaJual = jual; if (x.benar || (b.perluCek && !cekLain(b) && Object.keys(o).length > 1 && (o.hargaBeli || b.hargaBeli) > 0 && (o.hargaJual || b.hargaJual) > 0)) o.benar = true; return o; }).filter(function (o) { return Object.keys(o).length > 1; }); };
           var label = function () { var n = siapKirim().length; t.innerHTML = ik('cek') + 'Simpan ' + n + ' barang'; t.disabled = !n; };
@@ -1324,6 +1392,8 @@ function pasangKasir(A) {
     var d = [], n = S.kasir.perluPeriksa || 0, a = (S.kasir.ajuan || []).filter(function (x) { return x.status === 'menunggu'; }).length, baris = function (kunci, ikon, teks, ket, fn) { return '<button class="item" ' + act(kunci, fn) + '><div class="ikon-bulat">' + ik3(ikon) + '</div><div class="isi"><div class="t1">' + teks + '</div><div class="t2">' + ket + '</div></div>' + ik('kanan', 'panah') + '</button>'; };
     if (n) d.push(baris('pkNota', 'awas', n + ' nota perlu diperiksa', 'Dibatalkan, dikembalikan, atau harganya lain', function () { go('periksa'); }));
     if (a && manajer()) d.push(baris('pkMasuk', 'kotak', a + ' barang masuk menunggu', 'Dicatat pegawai, belum menambah stok', function () { go('stok'); }));
+    var pb = perluBeli(), hb = pb.filter(function (x) { return x.alasan === 'habis'; }).length;
+    if (pb.length) d.push(baris('pkBeli', 'catat', pb.length + ' barang di daftar belanja', hb ? hb + ' di antaranya habis' : 'Dicatat pegawai', function () { go('daftarBeli'); }));
     S.kasir.kas.filter(function (k) { return k.status === 'buka' && k.tanggal < hariIni(); }).forEach(function (k) { d.push(baris('pkKas_' + k.id, 'dompet', 'Kas ' + NAMA_TEMPAT[k.tempat] + ' belum ditutup', tglTeks(k.tanggal), function () { go('kasHarian', { tempat: k.tempat, tanggal: k.tanggal }); })); });
     return d.length ? '<div class="judul-bagian">Perlu diperiksa</div><div class="kartu rapat">' + d.join('') + '</div>' : '';
   }
@@ -1378,24 +1448,25 @@ function pasangKasir(A) {
   function menuKasir() {
     var m = A.itemMenu, man = manajer();
     return m('zKas', 'dompet', 'Laci kasir', 'Modal awal, tutup kas, selisih', function () { go('kasHarian'); }) + m('zNota', 'struk', 'Riwayat transaksi', 'Cari nota, kirim ulang struk' + (man ? ', batalkan' : ''), function () { go('riwayatNota'); }) + m('zBon', 'buku', 'Bon belum bayar', 'Rekap per nama, teks pengingat', function () { go('bon'); }) +
-      m('zPeriksa', 'awas', 'Perlu diperiksa', 'Nota batal, retur, dan harga berbeda', function () { go('periksa'); }) + m('zQris', 'cek', 'Cocokkan QRIS', 'Bandingkan dengan GoPay Merchant', function () { go('cocokQris'); });
+      m('zPeriksa', 'awas', 'Perlu diperiksa', 'Nota batal, retur, dan harga berbeda', function () { go('periksa'); }) + m('zQris', 'qris', 'Cocokkan QRIS', 'Bandingkan dengan GoPay Merchant', function () { go('cocokQris'); });
   }
   function menuStok() {
     var m = A.itemMenu, man = manajer();
-    return m('zStok', 'kotak', 'Stok', man ? 'Barang masuk, rusak, hitung fisik' : 'Lihat stok dan yang menipis', function () { go('stok'); }) + (man ? m('zBarang', 'label', 'Barang & harga', 'Barang, layanan print, menu Bakaran', function () { go('barang'); }) : '');
+    var nb = perluBeli().length;
+    return m('zBeli', 'catat', 'Daftar belanja', nb ? nb + ' barang dicatat habis atau perlu dibeli' : 'Barang habis dan perlu dibeli', function () { go('daftarBeli'); }) + m('zStok', 'kotak', 'Stok', man ? 'Barang masuk, rusak, hitung fisik' : 'Lihat stok dan yang menipis', function () { go('stok'); }) + (man ? m('zBarang', 'label', 'Barang & harga', 'Barang, layanan print, menu Bakaran', function () { go('barang'); }) : '');
   }
   LAYAR.unitMenu = function () {
     var u = S.unitUser; if (!u) { go('unitRoster', {}, { akar: true }); return null; }
     var a = A.sesiAktif(u.id), masuk = !(a && !a.kadaluarsa);
     return {
       judul: S.perangkat.nama, nav: 'unitMenu',
-      html: '<div class="hero" style="padding:16px 20px">' + gbr3(S.perangkat.unit === 'BK' ? 'sosis' : 'toko', 'hero-3d') + '<div class="sapaan">' + A.sapaan() + ',</div><div class="nama">' + esc(u.nama) + '</div><span class="lencana ' + (masuk ? '' : 'kuning') + '">' + (masuk ? 'Belum absen' : 'Bertugas sejak ' + fmtJam(a.masuk)) + '</span></div>' +
+      html: '<div class="hero" style="padding:16px 20px">' + '<div class="sapaan">' + A.sapaan() + ',</div><div class="nama">' + esc(u.nama) + '</div><span class="lencana ' + (masuk ? '' : 'kuning') + '">' + (masuk ? 'Belum absen' : 'Bertugas sejak ' + fmtJam(a.masuk)) + '</span></div>' +
         '<div id="wadahTahan">' + A.kartuTertahan() + '</div><button class="tombol-absen ' + (masuk ? '' : 'pulang') + '" ' + act('uAbsen', function () { go('absen', { userId: u.id, nama: u.nama, mode: masuk ? 'masuk' : 'pulang', unitOpsi: [S.perangkat.unit] }); }) + '>' + ik(masuk ? 'masuk' : 'keluar') + (masuk ? 'Absen Masuk' : 'Absen Pulang') + '</button>' +
-        '<button class="tombol penuh besar kuning" style="margin-top:12px" ' + act('uKasir', function () { go('kasir', {}, { akar: true }); }) + '>' + ik3('keranjang') + 'Buka kasir</button><div class="kartu rapat">' + A.itemMenu('uKas', 'dompet', 'Laci kasir', 'Modal awal dan tutup kas', function () { go('kasHarian'); }) + A.itemMenu('uNota', 'daftar', 'Riwayat transaksi', 'Nota hari ini', function () { go('riwayatNota'); }) + '</div>'
+        '<button class="tombol penuh besar kuning" style="margin-top:12px" ' + act('uKasir', function () { go('kasir', {}, { akar: true }); }) + '>' + ik3('keranjang') + 'Buka kasir</button><div class="kartu rapat">' + A.itemMenu('uKas', 'dompet', 'Laci kasir', 'Modal awal dan tutup kas', function () { go('kasHarian'); }) + A.itemMenu('uNota', 'struk', 'Riwayat transaksi', 'Nota hari ini', function () { go('riwayatNota'); }) + '</div>' + pintasBeli()
     };
   };
 
   A.kasirAlat = { siap: siap, muat: muatKasir, barisUang: barisUang, isianUang: isianUang, uang: uang, unduh: unduh, salin: salin, bukaWa: bukaWa, lblUnit: lblUnit, lblSelisih: lblSelisih, galat: galat, tglTeks: tglTeks, hariIni: hariIni };
-  A.muatKasir = muatKasir; A.ringkasJualan = ringkasJualan; A.menuKasir = menuKasir; A.menuStok = menuStok; A.kartuPeriksa = kartuPeriksa; A.pindaiKamera = pindaiKamera; A.kejadianKasir = kejadianKasir;
+  A.muatKasir = muatKasir; A.ringkasJualan = ringkasJualan; A.menuKasir = menuKasir; A.menuStok = menuStok; A.pintasBeli = pintasBeli; A.kartuPeriksa = kartuPeriksa; A.pindaiKamera = pindaiKamera; A.kejadianKasir = kejadianKasir;
   A.kosongkanKasir = function () { S.kasir = null; S.keranjang = { MP: [], BK: [] }; A.simpan('bo_kasir', null); };
 }

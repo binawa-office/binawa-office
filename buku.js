@@ -414,6 +414,7 @@ var Buku = (function () {
       a.tambahBanyak('AliasNota', tambah); a.ubahBanyak('AliasNota', ganti);
       if (cocok) db.update('KasKeluar', cocok.id, { refId: id }); else if (akun !== 'UTANG') catatLaci(akun, tanggal, waktu, h.total, 'Belanja' + (toko ? ' ' + toko : ''), id, ctx);
       db.update('Pembelian', id, { status: 'sah' });
+      a.sudahDibeli(baris.map(function (x) { return String(x.barangId || ''); }), ctx.user.nama);
       a.catatLog(ctx.user.nama, 'catat belanja', { nama: toko || 'Belanja', total: h.total, baris: baris.length, dari: AKUN[akun] || 'belum dibayar' });
       a.naikRev(); return { id: id, total: h.total, belumDihitung: belum, alih: dialihkan(tanggal) };
     };

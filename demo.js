@@ -171,6 +171,7 @@ var Demo = (function () {
   /* Transaksi, bon, dan kas contoh 14 hari terakhir */
   function benihKasir(now, rnd) {
     var t = data.tabel;
+    t.PerluBeli = [['INDOMIE GEPREK', 'MART', 'habis', '2 dus', 'p1', 'Ahmad'], ['POCARI ION WATER 350ML', 'MART', 'hampir', '', 'p3', 'Zahra'], ['Arang batok', 'BAKAR', 'habis', '2 karung', 'p5', 'Hasan']].map(function (x, i) { var b = CONTOH_BARANG.filter(function (c) { return c[2] === x[0]; })[0]; return { id: 'pb' + i, waktu: new Date(now - (i + 1) * 5400000).toISOString(), barangId: b ? 'b' + CONTOH_BARANG.indexOf(b) : '', nama: x[0], unit: x[1], alasan: x[2], catatan: x[3], oleh: x[5], userId: x[4], status: 'menunggu', diputusOleh: '', diputusPada: '' }; });
     t.Transaksi = []; t.TransaksiItem = []; t.KasHarian = []; t.MutasiStok = [];
     t.Layanan = Core.LAYANAN_AWAL.map(function (l) { return JSON.parse(JSON.stringify(l)); });
     t.Barang = CONTOH_BARANG.map(function (c, i) {

@@ -8,7 +8,7 @@
 var Core = (function () {
   'use strict';
 
-  var VERSI = '3.1.0';
+  var VERSI = '3.2.0';
   var TZ_OFFSET_MENIT = 7 * 60; // WIB (UTC+7), Indonesia tidak memakai jam musim panas
   var HARI = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
@@ -495,6 +495,16 @@ var Core = (function () {
     return { bagian: h, lebih: jumlah };
   }
 
+  /* Daftar belanja: satu barang cukup satu baris, walau dicatat beberapa pegawai */
+  var ALASAN_BELI = { habis: 'Habis', hampir: 'Hampir habis', perlu: 'Perlu dibeli' };
+  function samaPerlu(a, b) { return a.barangId || b.barangId ? String(a.barangId || '') === String(b.barangId || '') : a.unit === b.unit && kunciNama(a.nama) === kunciNama(b.nama); }
+  function gabungPerlu(lama, baru) {
+    var u = {}, cat = String(baru.catatan || '').trim();
+    if (baru.alasan === 'habis' && lama.alasan !== 'habis') u.alasan = 'habis';
+    if (cat && String(lama.catatan || '').indexOf(cat) < 0) u.catatan = (lama.catatan ? lama.catatan + '; ' + cat : cat).slice(0, 200);
+    Object.keys(u).forEach(function (k) { lama[k] = u[k]; }); return u;
+  }
+
   /* Terapkan satu kejadian kasir ke data di HP (agar langsung terlihat walau offline).
      Aman dijalankan berulang: kejadian yang sama tidak dihitung dua kali. */
   function terapkanKejadian(st, ev, oleh) {
@@ -540,6 +550,13 @@ var Core = (function () {
     } else if (ev.tipe === 'ajukanMasuk') {
       st.ajuan = st.ajuan || [];
       if (!st.ajuan.some(function (k) { return k.id === ev.id; })) st.ajuan.push({ id: ev.id, waktu: ev.waktu, barangId: ev.barangId, nama: ev.nama, jumlah: ev.jumlah, catatan: ev.catatan || '', oleh: oleh, userId: ev.userId, status: 'menunggu' });
+    } else if (ev.tipe === 'perluBeli') {
+      st.perlu = st.perlu || [];
+      var pb = st.perlu.filter(function (x) { return x.id === ev.id || samaPerlu(x, ev); })[0];
+      if (!pb) st.perlu.push({ id: ev.id, waktu: ev.waktu, barangId: ev.barangId || '', nama: ev.nama, unit: ev.unit, alasan: ev.alasan, catatan: ev.catatan || '', oleh: oleh, userId: ev.userId });
+      else if (pb.id !== ev.id) gabungPerlu(pb, ev);
+    } else if (ev.tipe === 'tutupBeli') {
+      st.perlu = (st.perlu || []).filter(function (x) { return x.id !== ev.perluId; });
     } else if (ev.tipe === 'lunas') {
       ev.notaIds.forEach(function (id) { n = cari(id); if (n && bonTerbuka(n)) { n.lunasPada = ev.waktu; n.lunasMetode = ev.metode; n.lunasOleh = oleh; } });
     } else if (ev.tipe === 'batalLunas') {
@@ -1150,7 +1167,7 @@ var Core = (function () {
     /* =============================================================
      * KASIR, BON, KAS HARIAN, BARANG, STOK (Rilis 2)
      * ============================================================= */
-    var TIPE_KASIR = ['jual', 'batalJual', 'retur', 'lunas', 'cicil', 'batalLunas', 'antrean', 'kasBuka', 'kasTutup', 'kasKeluar', 'batalKeluar', 'ajukanMasuk'];
+    var TIPE_KASIR = ['jual', 'batalJual', 'retur', 'lunas', 'cicil', 'batalLunas', 'antrean', 'kasBuka', 'kasTutup', 'kasKeluar', 'batalKeluar', 'ajukanMasuk', 'perluBeli', 'tutupBeli'];
     var HARI_ARSIP = 62; // nota selesai yang lebih tua dari ini dipindah ke sheet Arsip agar server tetap cepat
     function batasArsip() { return awalHari(env.now()).getTime() - HARI_ARSIP * 86400000; }
     /* Nomor perubahan data kasir: HP yang datanya masih sama tidak perlu mengunduh ulang */
@@ -1463,6 +1480,28 @@ var Core = (function () {
         db.add('BarangMasuk', { id: ev.id, waktu: iso(waktu), barangId: bm.id, nama: bm.nama, jumlah: jm, catatan: String(ev.catatan || '').slice(0, 200), oleh: u.nama, userId: u.id, status: 'menunggu', diputusOleh: '', diputusPada: '' });
         return { id: ev.id, ok: true };
       }
+      if (ev.tipe === 'perluBeli') {
+        if (ctx.peran === 'pengawas') gagal('Pengawas hanya melihat.');
+        if (cariId('PerluBeli', ev.id)) return { id: ev.id, ok: true };
+        var bp = ev.barangId ? cariId('Barang', ev.barangId) : null, unitP = bp ? bp.unit : String(ev.unit || ''), namaP = bp ? bp.nama : String(ev.nama || '').trim().slice(0, 80);
+        if (ev.barangId && !bp) gagal('Barang tidak ditemukan.');
+        if (namaP.length < 2) gagal('Tulis nama barangnya.');
+        if (!ALASAN_BELI[ev.alasan]) gagal('Pilih habis, hampir habis, atau perlu dibeli.');
+        if (!tempatBoleh(ctx).some(function (x) { return UNIT_TEMPAT[x].indexOf(unitP) >= 0; })) gagal('Bukan barang unit ini.');
+        var pb = { barangId: bp ? String(bp.id) : '', nama: namaP, unit: unitP, alasan: ev.alasan, catatan: String(ev.catatan || '').trim().slice(0, 200) };
+        var lamaP = db.all('PerluBeli').filter(function (x) { return x.status === 'menunggu' && samaPerlu(x, pb); })[0];
+        if (lamaP) { var ubahP = gabungPerlu(lamaP, pb); if (Object.keys(ubahP).length) db.update('PerluBeli', lamaP.id, ubahP); return { id: ev.id, ok: true, pesan: 'sudah ada di daftar' }; }
+        pb.id = ev.id; pb.waktu = iso(waktu); pb.oleh = u.nama; pb.userId = u.id; pb.status = 'menunggu'; pb.diputusOleh = ''; pb.diputusPada = '';
+        db.add('PerluBeli', pb);
+        return { id: ev.id, ok: true };
+      }
+      if (ev.tipe === 'tutupBeli') {
+        var pt = cariId('PerluBeli', ev.perluId);
+        if (!pt || pt.status !== 'menunggu') return { id: ev.id, ok: true };
+        if (!manajer && (String(pt.userId) !== String(u.id) || ev.status !== 'batal')) gagal('Hanya pencatatnya atau manajer yang boleh menghapus.');
+        db.update('PerluBeli', pt.id, { status: ev.status === 'dibeli' ? 'dibeli' : 'batal', diputusOleh: u.nama, diputusPada: iso(waktu) });
+        return { id: ev.id, ok: true };
+      }
       if (ev.tipe === 'batalKeluar') {
         var kk = cariId('KasKeluar', ev.keluarId);
         if (!kk) throw new Error('Catatan uang keluar belum sampai di server.');
@@ -1591,6 +1630,7 @@ var Core = (function () {
         perluPeriksa: lengkap ? dicek.filter(function (t) { return perluPeriksa({ status: t.status, catatan: t.catatan, retur: adaRetur[t.id] }); }).length : 0,
         keluar: db.all('KasKeluar').filter(function (k) { return tempat.indexOf(k.tempat) >= 0 && String(k.tanggal) >= mulaiKey; }).map(barisKeluar),
         ajuan: db.all('BarangMasuk').filter(function (x) { return x.status === 'menunggu' && (lengkap || ctx.peran === 'perangkat' || String(x.userId) === String(ctx.user.id)); }).map(function (x) { return { id: String(x.id), waktu: iso(x.waktu), barangId: String(x.barangId), nama: x.nama, jumlah: num(x.jumlah), catatan: x.catatan || '', oleh: x.oleh, userId: String(x.userId), status: x.status }; }), sisaTerakhir: sisa,
+        perlu: db.all('PerluBeli').filter(function (x) { return x.status === 'menunggu' && unit.indexOf(x.unit) >= 0; }).map(function (x) { return { id: String(x.id), waktu: iso(x.waktu), barangId: String(x.barangId || ''), nama: String(x.nama), unit: x.unit, alasan: x.alasan, catatan: String(x.catatan || ''), oleh: x.oleh, userId: String(x.userId) }; }),
         kas: kas.filter(function (k) { return keDate(k.tanggal + 'T00:00:00+07:00').getTime() >= mulai; }).map(barisKas), deret: tempat.indexOf('BK') >= 0 ? deretAntrean(ctx) : 0
       };
     }
@@ -1620,6 +1660,11 @@ var Core = (function () {
       catatLog(ctx.user.nama, 'cocokkan QRIS', { nama: d.tanggal, masuk: d.masuk });
       return { ok: true };
     }
+    /* Barang yang sudah dibelanjakan atau diterima hilang sendiri dari daftar belanja */
+    function sudahDibeli(barangIds, oleh) {
+      var ada = {}; barangIds.forEach(function (x) { if (x) ada[x] = true; });
+      ubahBanyak('PerluBeli', db.all('PerluBeli').filter(function (x) { return x.status === 'menunggu' && ada[x.barangId]; }).map(function (x) { return { id: x.id, ubah: { status: 'dibeli', diputusOleh: oleh, diputusPada: iso(env.now()) } }; }));
+    }
     function masukPutuskan(req) {
       var ctx = cekAuth(req, ['manajer']), d = req.data || {}, x = cariId('BarangMasuk', d.id), now = iso(env.now());
       if (!x) gagal('Catatan tidak ditemukan.');
@@ -1632,15 +1677,16 @@ var Core = (function () {
         if (!db.all('MutasiStok').some(function (m) { return String(m.refId) === String(x.id); })) mutasikan([{ barangId: b.id, jumlah: j }], { waktu: iso(x.waktu), jenis: 'masuk', refId: x.id, oleh: x.oleh, catatan: 'disetujui ' + ctx.user.nama + (x.catatan ? ', ' + x.catatan : '') });
       }
       db.update('BarangMasuk', x.id, { status: d.setuju ? 'setuju' : 'tolak', jumlah: d.setuju ? Number(d.jumlah || x.jumlah) : x.jumlah, diputusOleh: ctx.user.nama, diputusPada: now });
+      if (d.setuju) sudahDibeli([String(x.barangId)], ctx.user.nama);
       catatLog(ctx.user.nama, d.setuju ? 'setujui barang masuk' : 'tolak barang masuk', { nama: x.nama, jumlah: d.jumlah || x.jumlah, oleh: x.oleh });
       naikRev(); return { ok: true };
     }
     /* Salinan seluruh data untuk disimpan di luar akun Google. Tanpa PIN, kunci, dan gambar. */
-    var TABEL_WAKTU = { Transaksi: 'waktu', TransaksiItem: 'waktu', Retur: 'waktu', BayarBon: 'waktu', KasKeluar: 'waktu', MutasiStok: 'waktu', Absensi: 'masuk', Log: 'waktu', BarangMasuk: 'waktu' };
+    var TABEL_WAKTU = { Transaksi: 'waktu', TransaksiItem: 'waktu', Retur: 'waktu', BayarBon: 'waktu', KasKeluar: 'waktu', MutasiStok: 'waktu', Absensi: 'masuk', Log: 'waktu', BarangMasuk: 'waktu', PerluBeli: 'waktu' };
     function cadangan(req) {
       var ctx = cekAuth(req, ['manajer']), h = {}, bulan = String((req.data || {}).bulan || '');
       if (bulan && !/^\d{4}-\d{2}$/.test(bulan)) gagal('Bulan tidak valid.');
-      ['Pengguna', 'Absensi', 'Jadwal', 'Pengaturan', 'Bisyaroh', 'BisyarohRincian', 'Barang', 'Layanan', 'Transaksi', 'TransaksiItem', 'Retur', 'BayarBon', 'KasHarian', 'KasKeluar', 'MutasiStok', 'BarangMasuk', 'CocokQris', 'Log', 'ArsipTransaksi', 'ArsipTransaksiItem', 'ArsipMutasiStok'].concat(Buku.TABEL_BUKU).forEach(function (t) {
+      ['Pengguna', 'Absensi', 'Jadwal', 'Pengaturan', 'Bisyaroh', 'BisyarohRincian', 'Barang', 'Layanan', 'Transaksi', 'TransaksiItem', 'Retur', 'BayarBon', 'KasHarian', 'KasKeluar', 'MutasiStok', 'BarangMasuk', 'PerluBeli', 'CocokQris', 'Log', 'ArsipTransaksi', 'ArsipTransaksiItem', 'ArsipMutasiStok'].concat(Buku.TABEL_BUKU).forEach(function (t) {
         var k = TABEL_WAKTU[t.replace(/^Arsip/, '')], d = db.all(t); if (bulan && k) d = d.filter(function (x) { return x[k] && tglKey(x[k]).slice(0, 7) === bulan; });
         h[t] = d; if (t === 'Pengguna') d.forEach(function (u) { delete u.pinHash; });
       });
@@ -1804,7 +1850,7 @@ var Core = (function () {
     aksi.fotoBarang = fotoBarang; aksi.fotoBarangSimpan = fotoBarangSimpan; aksi.barangSimpan = barangSimpan; aksi.barangLengkapi = barangLengkapi; aksi.layananSimpan = layananSimpan; aksi.stokCatat = stokCatat; aksi.stokOpname = stokOpname; aksi.stokRiwayat = stokRiwayat;
 
     /* Rilis 3: belanja, kas, laba-rugi, laporan, baca nota AI (buku.js) */
-    var buku = Buku.pasang({ env: env, gagal: gagal, iso: iso, bool: bool, cekAuth: cekAuth, cariId: cariId, tambahBanyak: tambahBanyak, bulatUang: bulatUang, stokDari: stokDari, mutasikan: mutasikan, ubahBanyak: ubahBanyak, hariKas: hariKas, notaSejak: notaSejak, batasArsip: batasArsip, naikRev: naikRev, catatLog: catatLog, barangSimpan: barangSimpan, pengaturan: pengaturan });
+    var buku = Buku.pasang({ env: env, gagal: gagal, iso: iso, bool: bool, cekAuth: cekAuth, cariId: cariId, tambahBanyak: tambahBanyak, bulatUang: bulatUang, stokDari: stokDari, mutasikan: mutasikan, ubahBanyak: ubahBanyak, hariKas: hariKas, notaSejak: notaSejak, batasArsip: batasArsip, naikRev: naikRev, catatLog: catatLog, barangSimpan: barangSimpan, pengaturan: pengaturan, sudahDibeli: sudahDibeli });
     Object.keys(buku.aksi).forEach(function (k) { aksi[k] = buku.aksi[k]; });
 
     function rosterUnit(unit, perangkatId) {
@@ -1898,7 +1944,7 @@ var Core = (function () {
   }
 
   return {
-    VERSI: VERSI, bacaQris: bacaQris, qrisNominal: qrisNominal, bacaTitik: bacaTitik, HARI: HARI, UNIT_JAGA: UNIT_JAGA, UNIT_LABA: UNIT_LABA,
+    VERSI: VERSI, ALASAN_BELI: ALASAN_BELI, bacaQris: bacaQris, qrisNominal: qrisNominal, bacaTitik: bacaTitik, HARI: HARI, UNIT_JAGA: UNIT_JAGA, UNIT_LABA: UNIT_LABA,
     JADWAL_AWAL: JADWAL_AWAL, PENGATURAN_AWAL: PENGATURAN_AWAL,
     sha256: sha256, hmac: hmac, hashPin: hashPin, pinValid: pinValid,
     buatToken: buatToken, bacaToken: bacaToken,

@@ -8,10 +8,6 @@ function pasangKeuangan(A) {
   'use strict';
   var S = A.S, LAYAR = A.LAYAR, K = A.kasirAlat, esc = A.esc, rp = A.rp, ik = A.ik, ik3 = A.ik3, act = A.act, go = A.go, toast = A.toast, lembar = A.lembar, angka = A.angka, formatRibuan = A.formatRibuan;
   var UNIT = Buku.UNIT, UNIT_B = { MART: 'Mart', PRINT: 'Printing', BAKAR: 'Bakaran', MERCH: 'Merch', BERSAMA: 'Bersama' }, AKUN = Buku.AKUN, barisUang = K.barisUang, galat = K.galat, hariIni = K.hariIni, tglTeks = K.tglTeks;
-  A.IK.mik = '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>';
-  A.IK.kilau = '<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/>';
-  A.IK.tukar = '<path d="M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/>';
-  A.IK.cetak = '<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/>';
   function manajer() { return A.peran() === 'manajer'; }
   function el(id) { return document.getElementById(id); }
   function jml(d, f) { return d.reduce(function (s, x) { return s + (Number(f(x)) || 0); }, 0); }
@@ -112,21 +108,22 @@ function pasangKeuangan(A) {
       return {
         judul: 'Belanja', nav: 'belanja', kembali: !man,
         html: (man ? '<div class="aksi-belanja"><label class="tombol besar">' + ik3('kamera') + '<span>Foto nota</span>' + inputFoto('bKamera', true) + '</label><label class="tombol besar kedua">' + ik('gambar') + '<span>Dari galeri</span>' + inputFoto('bGaleri') + '</label></div>' +
-          '<div class="grid2"><button class="tombol garis" ' + act('bManual', function () { simpanDraf(drafBaru()).then(function (x) { go('belanjaIsi', { id: x.id }); }).catch(galat); }) + '>' + ik('edit') + 'Catat manual</button><button class="tombol garis" ' + act('bCepat', function () { catatCepat(''); }) + '>' + ik('kilau') + 'Catat cepat</button></div>' : '') +
+          '<div class="grid2"><button class="tombol garis" ' + act('bManual', function () { simpanDraf(drafBaru()).then(function (x) { go('belanjaIsi', { id: x.id }); }).catch(galat); }) + '>' + ik('edit') + 'Catat manual</button><button class="tombol garis" ' + act('bCepat', function () { catatCepat(''); }) + '>' + ik('kilau') + 'Catat cepat</button></div>' + ((S.kasir && S.kasir.perlu || []).length ? '<div class="kartu rapat">' + A.itemMenu('zBeli', 'catat', 'Daftar belanja', S.kasir.perlu.length + ' barang dicatat pegawai', function () { go('daftarBeli'); }) + '</div>' : '') : '') +
           (draf.length ? '<div class="judul-bagian">Belum disimpan (' + draf.length + ')</div><div class="kartu rapat">' + draf.map(function (x) {
-            return '<button class="item" ' + act('dr_' + x.id, function () { go('belanjaIsi', { id: x.id }); }) + '>' + (x.foto[0] ? '<img class="foto-nota-kecil" src="' + x.foto[0] + '" alt="">' : '<div class="ikon-bulat">' + ik3('struk') + '</div>') + '<div class="isi"><div class="t1">' + esc(x.toko || 'Nota belum diberi nama') + '</div><div class="t2">' + (x.status === 'kirim' ? '<b style="color:#a16207">menunggu internet</b> · ' + rp(hitungDraf(x).total) : x.status === 'foto' ? x.foto.length + ' foto, ' + (x.otomatis ? 'dibaca sendiri saat ada internet' : 'belum dibaca') : x.pesan ? '<b style="color:var(--merah)">perlu dijawab</b> · ' + rp(hitungDraf(x).total) : x.items.length + ' baris · ' + rp(hitungDraf(x).total)) + '</div></div>' + ik('kanan', 'panah') + '</button>';
+            return '<button class="item" ' + act('dr_' + x.id, function () { go('belanjaIsi', { id: x.id }); }) + '>' + (x.foto[0] ? '<img class="foto-nota-kecil" src="' + x.foto[0] + '" alt="">' : '<div class="ikon-bulat">' + ik3('struk') + '</div>') + '<div class="isi"><div class="t1">' + esc(x.toko || 'Nota belum diberi nama') + '</div><div class="t2">' + (x.status === 'kirim' ? '<b style="color:var(--emas-teks)">menunggu internet</b> · ' + rp(hitungDraf(x).total) : x.status === 'foto' ? x.foto.length + ' foto, ' + (x.otomatis ? 'dibaca sendiri saat ada internet' : 'belum dibaca') : x.pesan ? '<b style="color:var(--merah)">perlu dijawab</b> · ' + rp(hitungDraf(x).total) : x.items.length + ' baris · ' + rp(hitungDraf(x).total)) + '</div></div>' + ik('kanan', 'panah') + '</button>';
           }).join('') + '</div>' : '') +
           (utang.length ? '<div class="judul-bagian">Utang ke toko · ' + rp(jml(utang, function (b) { return b.total; })) + '</div><div class="kartu rapat">' + utang.map(barisBelanja).join('') + '</div>' : '') +
-          '<div class="judul-bagian">Riwayat belanja</div>' + chipPeriode(p, function (x) { go('belanja', x, { ganti: true }); }) +
-          (d ? '<div class="kartu baris antara"><div><div class="redup kecil">' + esc(r.label) + '</div><div class="total-besar angka">' + rp(jml(sah, function (b) { return b.total; })) + '</div></div><div class="redup kecil" style="text-align:right">' + sah.length + ' belanja</div></div><div class="kartu rapat">' + (d.belanja.length ? d.belanja.map(barisBelanja).join('') : kosong('keranjang', 'Belum ada belanja pada periode ini.')) + '</div>' : '<div class="kartu kosong">' + ik3('offline') + '<div>Riwayat belanja butuh internet. Foto nota tetap bisa diambil sekarang dan dibaca nanti.</div></div>'),
+          '<div class="judul-bagian">Riwayat belanja</div>' + chipPeriode(p, function (x) { go('belanja', x, { ganti: true }); }) + (d && d.belanja.length > 5 ? '<div class="cari-layar">' + A.kotakCari('cariBelanja', 'Cari toko, tanggal, atau jumlah') + '</div>' : '') +
+          (d ? '<div class="kartu baris antara"><div><div class="redup kecil">' + esc(r.label) + '</div><div class="total-besar angka">' + rp(jml(sah, function (b) { return b.total; })) + '</div></div><div class="redup kecil" style="text-align:right">' + sah.length + ' belanja</div></div><div class="kartu rapat">' + (d.belanja.length ? d.belanja.map(barisBelanja).join('') : kosong('belanja', 'Belum ada belanja pada periode ini.')) + '</div>' : '<div class="kartu kosong">' + ik3('offline') + '<div>Riwayat belanja butuh internet. Foto nota tetap bisa diambil sekarang dan dibaca nanti.</div></div>'),
         setelah: function () {
+          A.saringBaris('cariBelanja');
           ['bKamera', 'bGaleri'].forEach(function (i) { if (el(i)) el(i).onchange = function () { var x = this; tambahFoto(x.files).then(function (d) { x.value = ''; if (d) go('belanjaIsi', { id: d.id }); }).catch(galat); }; });
         }
       };
     });
   };
   function barisBelanja(b) {
-    return '<button class="item" ' + act('bl_' + b.id, function () { go('belanjaDetail', { id: b.id }); }) + '><div class="ikon-bulat">' + ik3(b.sumber === 'AI' ? 'kamera' : 'keranjang') + '</div><div class="isi"><div class="t1" style="' + (b.status === 'batal' ? 'text-decoration:line-through;opacity:.6' : '') + '">' + esc(b.toko || 'Belanja') + '</div><div class="t2">' + tglTeks(b.tanggal) + ' · ' + b.jumlahItem + ' baris · ' + (b.status === 'batal' ? 'dibatalkan' : b.lunasPada ? esc(AKUN[b.lunasAkun]) : '<b style="color:var(--merah)">belum dibayar</b>') + '</div></div><div class="kanan angka">' + rp(b.total) + '</div></button>';
+    return '<button class="item" ' + act('bl_' + b.id, function () { go('belanjaDetail', { id: b.id }); }) + '><div class="ikon-bulat">' + ik3(b.sumber === 'AI' ? 'kamera' : 'belanja') + '</div><div class="isi"><div class="t1" style="' + (b.status === 'batal' ? 'text-decoration:line-through;opacity:.6' : '') + '">' + esc(b.toko || 'Belanja') + '</div><div class="t2">' + tglTeks(b.tanggal) + ' · ' + b.jumlahItem + ' baris · ' + (b.status === 'batal' ? 'dibatalkan' : b.lunasPada ? esc(AKUN[b.lunasAkun]) : '<b style="color:var(--merah)">belum dibayar</b>') + '</div></div><div class="kanan angka">' + rp(b.total) + '</div></button>';
   }
 
   /* ================= ISI / PERIKSA NOTA ================= */
@@ -404,7 +401,8 @@ function pasangKeuangan(A) {
           (d.pinjaman.length ? '<div class="judul-bagian">Pinjaman antarunit</div><div class="kartu rapat">' + d.pinjaman.map(function (x) { return '<div class="item"><div class="isi"><div class="t1 lipat">' + UNIT[x.unit] + ' berutang ke ' + UNIT[x.kepada] + '</div><div class="t2 angka">' + rp(x.jumlah) + '</div></div>' + (man ? '<button class="tombol kecil kedua" ' + act('pj_' + x.unit + x.kepada, function () { formKas({ jenis: 'kembali', unit: x.unit, unitLawan: x.kepada, jumlah: x.jumlah }); }) + '>Kembalikan</button>' : '') + '</div>'; }).join('') + '</div>' : '') +
           (titip.length ? '<div class="judul-bagian">Hak pemilik titipan</div><div class="kartu rapat">' + titip.map(function (x) { return '<div class="item">' + A.avatar(x.pemilik) + '<div class="isi"><div class="t1">' + esc(x.pemilik) + '</div><div class="t2">' + x.pcs + ' terjual · sudah disetor ' + rp(x.setor) + '</div></div><div class="kolom" style="align-items:flex-end"><b class="angka">' + rp(x.sisa) + '</b>' + (man && x.sisa > 0 ? '<button class="tombol kecil kedua" ' + act('tt_' + esc(x.pemilik), function () { setorTitipan(x); }) + '>Setor</button>' : '') + '</div></div>'; }).join('') + '</div>' : '') +
           (d.utang ? '<button class="kartu tombol-kartu baris antara" style="display:flex;width:100%" ' + act('kUtang', function () { go('belanja'); }) + '><span class="tebal">Utang ke toko</span><b class="angka" style="color:var(--merah)">' + rp(d.utang) + '</b></button>' : '') +
-          '<div class="judul-bagian">Catatan kas</div>' + chipPeriode(p, function (x) { go('kas', x, { ganti: true }); }) + '<div class="kartu rapat">' + (d.catatan.length ? d.catatan.map(barisKas).join('') : kosong('dompet', 'Belum ada catatan pada periode ini.')) + '</div>'
+          '<div class="judul-bagian">Catatan kas</div>' + chipPeriode(p, function (x) { go('kas', x, { ganti: true }); }) + (d.catatan.length > 5 ? '<div class="cari-layar">' + A.kotakCari('cariKas', 'Cari catatan, unit, atau jumlah') + '</div>' : '') + '<div class="kartu rapat">' + (d.catatan.length ? d.catatan.map(barisKas).join('') : kosong('dompet', 'Belum ada catatan pada periode ini.')) + '</div>',
+        setelah: function () { A.saringBaris('cariKas'); }
       };
     });
   };
@@ -536,7 +534,7 @@ function pasangKeuangan(A) {
     pasangGrafik(); kirimTunda(); jalankanDraf();
     var untuk = saya(); A.apiU('ringkasan').then(function (r) { if (untuk !== saya()) return; S.data.ringkas = r; var w = el('ringkas'); if (w && S.layar === 'mBeranda') { w.innerHTML = isiRingkas(r); pasangGrafik(); } }, function () { var w = el('ringkas'); if (w && !S.data.ringkas) w.innerHTML = ''; });
   };
-  A.menuUang = function () { var m = A.itemMenu; return (manajer() ? '' : m('uBelanja', 'keranjang', 'Belanja', 'Nota belanja dan utang toko', function () { go('belanja'); })) + m('uKas', 'tunai', 'Buku kas', 'Saldo semua uang, pengeluaran, pinjaman, titipan', function () { go('kas'); }); };
+  A.menuUang = function () { var m = A.itemMenu; return (manajer() ? '' : m('uBelanja', 'belanja', 'Belanja', 'Nota belanja dan utang toko', function () { go('belanja'); })) + m('uKas', 'tunai', 'Buku kas', 'Saldo semua uang, pengeluaran, pinjaman, titipan', function () { go('kas'); }); };
 
   /* ================= BACA NOTA DENGAN AI: PENGATURAN ================= */
   LAYAR.aiAtur = function () {
